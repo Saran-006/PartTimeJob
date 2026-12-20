@@ -4,18 +4,95 @@ import Avatar from '../components/Avatar';
 import FullPageHeader from '../components/FullPageHeader';
 import Icon from '../components/Icon';
 import StatusBadge from '../components/StatusBadge';
-import { conversationDetails } from '../data/mockData';
+import { getChat, getChatMessages, markChatRead } from '../api/chatService';
 import { formatMessageTime } from '../utils/formatters';
+
+function mergeMessages(existing, incoming) {
+  const messagesById = new Map(existing.map((message) => [message.id, message]));
+  incoming.forEach((message) => messagesById.set(message.id, message));
+  return [...messagesById.values()].sort(
+    (left, right) => new Date(left.created_at) - new Date(right.created_at),
+  );
+}
 
 export default function ChatPage() {
   const { chatId } = useParams();
-  const { conversations, messages, profile, setMessages } = useOutletContext();
+  const {
+    chatConnected,
+    chatsError,
+    clearChatUnread,
+    conversations,
+    messages,
+    profile,
+    sendChatMessage,
+    setMessages,
+  } = useOutletContext();
+  const [chat, setChat] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [sendError, setSendError] = useState('');
   const [draft, setDraft] = useState('');
+  const [now, setNow] = useState(Date.now());
   const bottomRef = useRef(null);
   const conversation = conversations.find((item) => item.id === chatId);
-  const chat = conversationDetails[chatId]?.chat;
   const chatMessages = messages[chatId]?.items || [];
-  const isActive = chat?.status === 'ACTIVE';
+  const participant = chat?.participant;
+  const expiryTime = chat?.expires_at ? Date.parse(chat.expires_at) : NaN;
+  const remainingMs = Number.isFinite(expiryTime) ? Math.max(0, expiryTime - now) : 0;
+  const remainingHours = Math.ceil(remainingMs / (60 * 60 * 1000));
+  const isActive = chat?.status === 'ACTIVE' && remainingMs > 0;
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    setSendError('');
+
+    async function loadChat() {
+      try {
+        const [chatResponse, historyResponse] = await Promise.all([
+          getChat(chatId),
+          getChatMessages(chatId),
+        ]);
+        if (cancelled) return;
+
+        const loadedMessages = historyResponse.items || [];
+        setChat(chatResponse.chat);
+        setMessages((current) => ({
+          ...current,
+          [chatId]: {
+            items: mergeMessages(current[chatId]?.items || [], loadedMessages),
+          },
+        }));
+
+        const latestMessage = loadedMessages[loadedMessages.length - 1];
+        if (latestMessage) {
+          try {
+            await markChatRead(chatId, latestMessage.id);
+            if (!cancelled) clearChatUnread(chatId);
+          } catch (readError) {
+            if (!cancelled) setSendError(readError.message);
+          }
+        }
+      } catch (requestError) {
+        if (!cancelled) setError(requestError.message);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    loadChat();
+    return () => {
+      cancelled = true;
+    };
+  }, [chatId, clearChatUnread, setMessages]);
+
+  useEffect(() => {
+    if (!chat?.expires_at) return undefined;
+
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [chat?.expires_at]);
 
   useEffect(() => {
     if (typeof bottomRef.current?.scrollIntoView === 'function') {
@@ -23,47 +100,47 @@ export default function ChatPage() {
     }
   }, [chatMessages.length]);
 
-  if (!conversation || !chat) {
-    return (
-      <main className="focused-page">
-        <FullPageHeader title="Conversation" backTo="/chats" />
-        <section className="focused-content empty-state">
-          <h1>We couldn't find this chat</h1>
-          <p>It may have expired or the link may be out of date.</p>
-          <Link className="button button--primary" to="/chats">Back to chats</Link>
-        </section>
-      </main>
-    );
-  }
-
   function sendMessage(event) {
     event.preventDefault();
     const text = draft.trim();
     if (!text || !isActive) return;
 
-    const now = new Date();
-    const message = {
-      id: `local-${now.getTime()}`,
-      chat_id: chatId,
-      sender_id: profile.id,
-      text,
-      created_at: now.toISOString(),
-    };
-    setMessages((current) => ({
-      ...current,
-      [chatId]: {
-        ...current[chatId],
-        items: [...(current[chatId]?.items || []), message],
-      },
-    }));
-    setDraft('');
+    try {
+      sendChatMessage(chatId, text);
+      setDraft('');
+      setSendError('');
+    } catch (sendRequestError) {
+      setSendError(sendRequestError.message);
+    }
   }
 
   function handleComposerKeyDown(event) {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      sendMessage(event);
+      event.currentTarget.form?.requestSubmit();
     }
+  }
+
+  if (loading) {
+    return (
+      <main className="focused-page">
+        <FullPageHeader title="Conversation" backTo="/chats" />
+        <section className="focused-content"><p>Loading conversation...</p></section>
+      </main>
+    );
+  }
+
+  if (!chat || error) {
+    return (
+      <main className="focused-page">
+        <FullPageHeader title="Conversation" backTo="/chats" />
+        <section className="focused-content empty-state">
+          <h1>We couldn't load this chat</h1>
+          <p>{error || 'It may have expired or the link may be out of date.'}</p>
+          <Link className="button button--primary" to="/chats">Back to chats</Link>
+        </section>
+      </main>
+    );
   }
 
   return (
@@ -71,24 +148,32 @@ export default function ChatPage() {
       <FullPageHeader title="Your conversation" backTo="/chats" />
       <section className="chat-panel">
         <header className="chat-panel__header">
-          <Avatar name={chat.other_participant.display_name} />
+          <Avatar name={participant?.display_name || 'Conversation'} />
           <div className="chat-panel__person">
-            <h1>{chat.other_participant.display_name}</h1>
-            <Link to={`/jobs/${chat.job_id}`}>{conversation.job_title}</Link>
+            <h1>{participant?.display_name || 'Conversation'}</h1>
+            <Link to={`/jobs/${chat.job_id}`}>{conversation?.job_title || chat.job_title || 'View job'}</Link>
           </div>
-          <StatusBadge tone={isActive ? 'green' : 'muted'}>{chat.status}</StatusBadge>
+          <StatusBadge tone={isActive ? 'green' : 'muted'}>
+            {isActive ? 'ACTIVE' : 'EXPIRED'}
+          </StatusBadge>
         </header>
 
         <div className="chat-status-note">
-          <span className={`connection-dot${isActive ? '' : ' connection-dot--offline'}`} />
-          {isActive ? 'Connected · demo conversation' : 'This conversation has expired'}
+          <span className={`connection-dot${chatConnected ? '' : ' connection-dot--offline'}`} />
+          {isActive
+            ? (chatConnected ? 'Connected · messages update in real time' : 'Reconnecting to chat...')
+            : 'This conversation has expired'}
+          {isActive && <span>Expires in {remainingHours}h</span>}
         </div>
+        {(chatsError || sendError) && (
+          <p className="auth-error" role="alert">{sendError || chatsError}</p>
+        )}
 
         <div className="message-list" aria-live="polite">
-          <div className="message-day">Today</div>
+          <div className="message-day">Conversation</div>
           {chatMessages.map((message) => (
             <div className={`message-row${message.sender_id === profile.id ? ' message-row--mine' : ''}`} key={message.id}>
-              {message.sender_id !== profile.id && <Avatar name={chat.other_participant.display_name} size="tiny" />}
+              {message.sender_id !== profile.id && <Avatar name={participant?.display_name || 'Conversation'} size="tiny" />}
               <div className="message-bubble">
                 <p>{message.text}</p>
                 <time>{formatMessageTime(message.created_at)}</time>
@@ -110,14 +195,13 @@ export default function ChatPage() {
               onKeyDown={handleComposerKeyDown}
             />
             <span className="chat-composer__hint">Enter to send · Shift + Enter for a new line</span>
-            <button type="submit" className="button button--primary" disabled={!draft.trim()} aria-label="Send message">
+            <button type="submit" className="button button--primary" disabled={!draft.trim() || !chatConnected} aria-label="Send message">
               <Icon name="send" size={18} /><span>Send</span>
             </button>
           </form>
         ) : (
           <div className="chat-expired-note">This chat is closed, so you can no longer send messages.</div>
         )}
-        <p className="chat-demo-note">Messages are stored in this browser session only. Live chat is not connected.</p>
       </section>
     </main>
   );

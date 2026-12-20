@@ -5,16 +5,16 @@ import ConversationRow from '../components/ConversationRow';
 import Icon from '../components/Icon';
 
 export default function ChatsPage() {
-  const { conversations, profile } = useOutletContext();
+  const { conversations, profile, chatsError } = useOutletContext();
   const [query, setQuery] = useState('');
 
   const filteredConversations = useMemo(() => {
     const term = query.trim().toLowerCase();
     return conversations
       .filter((conversation) => (
-        `${conversation.participant.display_name} ${conversation.job_title}`.toLowerCase().includes(term)
+        `${conversation.participant?.display_name || ''} ${conversation.job_title || ''}`.toLowerCase().includes(term)
       ))
-      .sort((a, b) => new Date(b.last_message.created_at) - new Date(a.last_message.created_at));
+      .sort((a, b) => new Date(b.last_message?.created_at || b.created_at) - new Date(a.last_message?.created_at || a.created_at));
   }, [conversations, query]);
 
   return (
@@ -36,6 +36,7 @@ export default function ChatsPage() {
           </div>
           <span className="quiet-count">{conversations.length} conversations</span>
         </div>
+        {chatsError && <p className="auth-error" role="alert">{chatsError}</p>}
         <label className="search-field chats-search">
           <Icon name="search" />
           <input

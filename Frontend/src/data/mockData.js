@@ -275,6 +275,7 @@ export const activeJobsByRole = {
         currency: 'INR',
         duration: { value: 4, unit: 'HOUR' },
         expires_at: '2026-12-19T12:00:00Z',
+        started_at: '2026-12-18T20:00:00Z',
       },
     ],
     next_cursor: null,
@@ -305,6 +306,7 @@ export const jobRequestsByJob = {
         status: 'PENDING',
         message: 'I have a few menu designs I can share and can get started today.',
         created_at: '2026-12-14T13:00:00Z',
+        already_working: false,
         worker: {
           id: 'user-kabir',
           display_name: 'Kabir Singh',
@@ -318,6 +320,7 @@ export const jobRequestsByJob = {
         status: 'PENDING',
         message: 'Happy to make both print and social versions.',
         created_at: '2026-12-13T13:00:00Z',
+        already_working: true,
         worker: {
           id: 'user-diya',
           display_name: 'Diya Bose',

@@ -69,16 +69,11 @@ test('creates a demo job with INR paise converted for display', () => {
   expect(screen.getAllByText('₹12.34').length).toBeGreaterThan(0);
 });
 
-test('opens a conversation and lets the user send a mock message', () => {
+test('requires a login before opening chats', () => {
   render(<App />);
 
   fireEvent.click(screen.getByRole('link', { name: /Chats/i }));
-  fireEvent.click(screen.getByRole('link', { name: /Ravi Menon/i }));
-
-  const composer = screen.getByLabelText('Write a message');
-  userEvent.type(composer, 'Thanks, Ravi!{enter}');
-
-  expect(screen.getByText('Thanks, Ravi!')).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: 'Log in to your account' })).toBeInTheDocument();
 });
 
 test('keeps a selected applicant pending on the demo payment page', () => {

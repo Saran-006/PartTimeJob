@@ -5,11 +5,12 @@ import { formatDuration, formatPay, formatWorkMode } from '../utils/formatters';
 
 export default function JobCard({ job }) {
   const workMode = formatWorkMode(job.work_mode);
+  const skills = job.skills || [];
 
   return (
     <Link to={`/jobs/${job.id}`} className="job-card">
       <div className="job-card__topline">
-        <span className="job-card__category">{job.skills[0]}</span>
+        <span className="job-card__category">{skills[0] || 'General work'}</span>
         <span className="job-card__posted">{job.status === 'OPEN' ? 'Open now' : job.status}</span>
       </div>
       <h3>{job.title}</h3>

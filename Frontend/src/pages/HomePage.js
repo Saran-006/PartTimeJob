@@ -7,10 +7,11 @@ import JobCard from '../components/JobCard';
 const modes = ['All jobs', 'Remote', 'On-site'];
 
 export default function HomePage() {
-  const { jobs, profile, searchTerm, setSearchTerm } = useOutletContext();
+  const { jobs, profile, searchTerm, setSearchTerm, apiError } = useOutletContext();
   const [debouncedSearch, setDebouncedSearch] = useState(searchTerm);
   const [workMode, setWorkMode] = useState('All jobs');
   const navigate = useNavigate();
+  const firstName = profile.display_name?.trim().split(/\s+/)[0] || 'there';
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedSearch(searchTerm.trim().toLowerCase()), 180);
@@ -27,7 +28,7 @@ export default function HomePage() {
         job.title,
         job.description,
         job.description_preview,
-        job.skills.join(' '),
+        (job.skills || []).join(' '),
       ].join(' ').toLowerCase();
 
       return searchableText.includes(debouncedSearch);
@@ -36,6 +37,12 @@ export default function HomePage() {
 
   return (
     <main className="home-page">
+      {apiError && (
+        <div className="confirmation-banner page-width">
+          <Icon name="close" />
+          Could not load MarketService: {apiError}
+        </div>
+      )}
       <header className="home-header">
         <Link to="/" className="brand" aria-label="PartTimeJobs home">
           <span className="brand-mark">p</span>
@@ -51,6 +58,7 @@ export default function HomePage() {
           />
           <span className="search-shortcut">⌘ K</span>
         </label>
+        <Link className="people-link" to="/people">People</Link>
         <Link to="/account" className="profile-link" aria-label="Open account">
           <Avatar name={profile.display_name} size="small" />
         </Link>
@@ -123,7 +131,7 @@ export default function HomePage() {
               <Avatar name={profile.display_name} size="large" />
               <span className="welcome-card__hello">Good to have you here</span>
             </div>
-            <h2>Hey, {profile.display_name.split(' ')[0]}!</h2>
+            <h2>Hey, {firstName}!</h2>
             <p>Your next little opportunity might be just around the corner.</p>
             <Link to="/account" className="welcome-card__link">Your account <span aria-hidden="true">→</span></Link>
           </div>

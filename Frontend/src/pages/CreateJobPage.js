@@ -2,6 +2,10 @@ import { useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router-dom';
 import FullPageHeader from '../components/FullPageHeader';
 import Icon from '../components/Icon';
+import {
+  createJob as createMarketJob,
+  getJob as getMarketJob,
+} from '../api/marketService';
 
 const blankForm = {
   title: '',
@@ -22,6 +26,7 @@ export default function CreateJobPage() {
   const [form, setForm] = useState(blankForm);
   const [skillInput, setSkillInput] = useState('');
   const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState('');
   const navigate = useNavigate();
 
   function updateField(event) {
@@ -76,11 +81,10 @@ export default function CreateJobPage() {
     return Object.keys(nextErrors).length === 0;
   }
 
-  function submitJob(event) {
+  async function submitJob(event) {
     event.preventDefault();
     if (!validate()) return;
 
-    const id = `job-${Date.now()}`;
     const createJobRequest = {
       title: form.title.trim(),
       description: form.description.trim(),
@@ -98,38 +102,34 @@ export default function CreateJobPage() {
       expires_at: new Date(form.expiresAt).toISOString(),
       slots: 1,
     };
-    const newJob = {
-      id,
-      ...createJobRequest,
-      description_preview: createJobRequest.description.slice(0, 160),
-      recruiter: {
-        id: profile.id,
-        display_name: profile.display_name,
-        avatar_url: profile.avatar_url,
-        bio: profile.bio,
-      },
-      status: 'OPEN',
-      viewer: { is_owner: true, my_request_status: null, allowed_actions: ['MANAGE_REQUESTS'] },
-    };
-    const newJobSummary = {
-      id: newJob.id,
-      title: newJob.title,
-      description_preview: newJob.description_preview,
-      duration: newJob.duration,
-      pay_amount: newJob.pay_amount,
-      currency: newJob.currency,
-      work_mode: newJob.work_mode,
-      location: newJob.location,
-      recruiter: newJob.recruiter,
-      status: newJob.status,
-      skills: newJob.skills,
-    };
+    try {
+      setSubmitError('');
+      const created = await createMarketJob(createJobRequest, profile);
+      const id = created.job.id;
+      const detail = await getMarketJob(id, 'WORKER', profile);
+      const newJob = detail.job;
+      const newJobSummary = {
+        id: newJob.id,
+        title: newJob.title,
+        description_preview: newJob.description.slice(0, 160),
+        duration: newJob.duration,
+        pay_amount: newJob.pay_amount,
+        currency: newJob.currency,
+        work_mode: newJob.work_mode,
+        location: newJob.location,
+        recruiter: newJob.recruiter,
+        status: newJob.status,
+        skills: newJob.skills,
+      };
 
-    setJobs([newJobSummary, ...jobs]);
-    setJobDetails([...jobDetails, { job: newJob }]);
-    navigate(`/jobs/${id}`, {
-      state: { confirmation: 'Your demo job is ready. It is saved in this browser session only.' },
-    });
+      setJobs([newJobSummary, ...jobs]);
+      setJobDetails([...jobDetails, detail]);
+      navigate(`/jobs/${id}`, {
+        state: { confirmation: 'Your job was created in MarketService.' },
+      });
+    } catch (error) {
+      setSubmitError(error.message);
+    }
   }
 
   return (
@@ -143,6 +143,12 @@ export default function CreateJobPage() {
         </div>
 
         <form className="job-form" onSubmit={submitJob} noValidate>
+          {submitError && (
+            <div className="confirmation-banner">
+              <Icon name="close" />
+              {submitError}
+            </div>
+          )}
           <div className="form-section">
             <div className="form-section__heading"><span>01</span><h2>The basics</h2></div>
             <div className="form-field">
