@@ -3873,16 +3873,116 @@
 }
 
 :root {
-  --ink: #1d3028;
-  --ink-soft: #50645a;
-  --muted: #78877e;
-  --paper: #f7f8f5;
+  --ink: #20213d;
+  --ink-soft: #50536f;
+  --muted: #777a94;
+  --paper: #f6f7fc;
   --surface: #fff;
-  --line: #e4e9e3;
-  --green: #267354;
-  --green-dark: #1d6046;
-  --mint: #e8f2eb;
-  --shadow: 0 18px 48px rgba(29, 48, 40, 0.09);
+  --line: #e5e6f0;
+  --green: #5146d8;
+  --green-dark: #3f36b7;
+  --mint: #eeedff;
+  --peach: #fff0dc;
+  --yellow: #fff1b8;
+  --lavender: #eeedff;
+  --shadow: 0 18px 48px rgba(40, 39, 93, 0.1);
+}
+
+.auth-page {
+  background: var(--paper);
+}
+
+.auth-card__heading h1 {
+  color: var(--ink);
+  font-family: inherit;
+}
+
+.auth-card__heading p,
+.auth-switch {
+  color: var(--muted);
+}
+
+.auth-switch a {
+  color: var(--green-dark);
+}
+
+.auth-visual {
+  background:
+    radial-gradient(circle at 72% 24%, rgba(255, 220, 111, 0.4) 0 8%, transparent 8.5%),
+    linear-gradient(145deg, #5b52d4 0%, #292856 100%);
+}
+
+.auth-visual h2 em,
+.auth-visual__asterisk {
+  color: #ffdc72;
+}
+
+.avatar {
+  color: #433ba8;
+  background: #e8e7ff;
+}
+
+.hero-panel h1 em {
+  color: #ffdc72;
+}
+
+.hero-illustration__note {
+  color: #403a91;
+}
+
+.hero-illustration__plant {
+  border-bottom-color: #9f873c;
+}
+
+.hero-illustration__plant::before {
+  background: #625bd0;
+}
+
+.hero-illustration__plant i {
+  background: #8580e5;
+}
+
+.hero-illustration__plant i:nth-child(2) {
+  background: #a39ef0;
+}
+
+.hero-illustration__plant b {
+  background: #b7b2fa;
+}
+
+.job-card__category {
+  color: #5146b9;
+  background: var(--mint);
+}
+
+.job-tag--pay,
+.detail-tag--pay {
+  border-color: #f2e4b2;
+  color: #70570b;
+  background: #fff8df;
+}
+
+.post-card {
+  border-color: #f1e4ba;
+  background: #fff9e9;
+}
+
+.post-card__icon {
+  color: #71580c;
+  background: #f8edc4;
+}
+
+.post-card p {
+  color: #817247;
+}
+
+.sidebar-note {
+  color: #f4f3ff;
+  background: linear-gradient(145deg, #4a43aa 0%, #302e70 100%);
+}
+
+.sidebar-note strong {
+  color: #ffdc72;
 }
 
 body {
@@ -3911,9 +4011,9 @@ body {
   padding: 42px 44px;
   border-radius: 24px;
   background:
-    radial-gradient(ellipse at 92% 8%, rgba(114, 157, 125, 0.34), transparent 34%),
-    linear-gradient(135deg, #244c3c 0%, #2e644d 100%);
-  box-shadow: 0 18px 45px rgba(35, 75, 57, 0.13);
+    radial-gradient(ellipse at 92% 8%, rgba(142, 135, 255, 0.33), transparent 34%),
+    linear-gradient(135deg, #2b2a62 0%, #5148c7 100%);
+  box-shadow: 0 18px 45px rgba(48, 43, 143, 0.18);
 }
 
 .hero-panel h1 {

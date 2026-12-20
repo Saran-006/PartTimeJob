@@ -66,11 +66,11 @@ svg {
 
 ::selection {
   color: var(--ink);
-  background: #d7e9dd;
+  background: #e4e3ff;
 }
 
 :focus-visible {
-  outline: 3px solid rgba(47, 118, 92, 0.35);
+  outline: 3px solid rgba(79, 70, 229, 0.35);
   outline-offset: 3px;
 }
 
