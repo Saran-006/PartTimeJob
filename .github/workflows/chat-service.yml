@@ -1,0 +1,35 @@
+name: Chat Service CI
+
+on:
+  push:
+    paths:
+      - "Backend/ChatService/**"
+      - "docker/Dockerfile.chat"
+      - ".dockerignore"
+      - ".github/workflows/chat-service.yml"
+  pull_request:
+    paths:
+      - "Backend/ChatService/**"
+      - "docker/Dockerfile.chat"
+      - ".dockerignore"
+      - ".github/workflows/chat-service.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: Backend/ChatService/pom.xml
+      - name: Run ChatService tests
+        run: mvn -B -f Backend/ChatService/pom.xml test
+      - name: Build container image
+        run: docker build --tag parttimejob/chat-service:ci --file docker/Dockerfile.chat .

@@ -1,0 +1,33 @@
+name: Market Service CI
+
+on:
+  push:
+    paths:
+      - "Backend/MarketService/**"
+      - "docker/Dockerfile.market"
+      - ".dockerignore"
+      - ".github/workflows/market-service.yml"
+  pull_request:
+    paths:
+      - "Backend/MarketService/**"
+      - "docker/Dockerfile.market"
+      - ".dockerignore"
+      - ".github/workflows/market-service.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Backend/MarketService -> target
+      - name: Run MarketService tests
+        run: cargo test --locked --manifest-path Backend/MarketService/Cargo.toml
+      - name: Build container image
+        run: docker build --tag parttimejob/market-service:ci --file docker/Dockerfile.market .

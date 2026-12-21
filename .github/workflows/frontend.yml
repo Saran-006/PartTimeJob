@@ -1,0 +1,47 @@
+name: Frontend CI
+
+on:
+  push:
+    paths:
+      - "Frontend/**"
+      - "frontend/**"
+      - "docker/Dockerfile.frontend"
+      - "docker/nginx-frontend.conf"
+      - ".dockerignore"
+      - ".github/workflows/frontend.yml"
+  pull_request:
+    paths:
+      - "Frontend/**"
+      - "frontend/**"
+      - "docker/Dockerfile.frontend"
+      - "docker/nginx-frontend.conf"
+      - ".dockerignore"
+      - ".github/workflows/frontend.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      - name: Make the API host module available to the tracked frontend tree
+        run: cp frontend/src/api/apiHost.js Frontend/src/api/apiHost.js
+      - name: Install dependencies
+        working-directory: Frontend
+        run: npm ci
+      - name: Run frontend tests
+        working-directory: Frontend
+        run: npm test -- --watchAll=false --runInBand
+      - name: Build frontend
+        working-directory: Frontend
+        run: npm run build
+      - name: Build container image
+        run: docker build --tag parttimejob/frontend:ci --file docker/Dockerfile.frontend --build-arg FRONTEND_DIR=Frontend .

@@ -1,0 +1,35 @@
+name: Payment Service CI
+
+on:
+  push:
+    paths:
+      - "Backend/PaymentService/**"
+      - "docker/Dockerfile.payment"
+      - ".dockerignore"
+      - ".github/workflows/payment-service.yml"
+  pull_request:
+    paths:
+      - "Backend/PaymentService/**"
+      - "docker/Dockerfile.payment"
+      - ".dockerignore"
+      - ".github/workflows/payment-service.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-and-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: Backend/PaymentService/pom.xml
+      - name: Run PaymentService tests
+        run: mvn -B -f Backend/PaymentService/pom.xml test
+      - name: Build container image
+        run: docker build --tag parttimejob/payment-service:ci --file docker/Dockerfile.payment .
