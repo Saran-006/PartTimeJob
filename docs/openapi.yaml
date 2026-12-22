@@ -1,0 +1,733 @@
+openapi: 3.0.3
+info:
+  title: PartTimeJobs API
+  version: 1.0.0
+  license:
+    name: Private
+  description: |
+    REST and WebSocket API documentation for the generalized PartTimeJobs portal.
+
+    Every authenticated user can create or join jobs. There are no recruiter or worker roles.
+    Access tokens are short-lived JWT bearer tokens. Refresh tokens are opaque and not stored
+    in plain text. Cross-service IDs are immutable strings.
+servers:
+  - url: http://localhost:8082
+    description: Local MarketService
+  - url: http://localhost:8080
+    description: API gateway
+tags:
+  - name: Authentication
+    description: Registration, login, token refresh, and logout
+  - name: Users
+    description: Profiles and user activity
+  - name: Jobs
+    description: Job listings and assignments
+  - name: Requests
+    description: Job participation requests and selections
+  - name: Payments
+    description: Payment checkout and transaction history
+  - name: Chats
+    description: Direct user conversations
+  - name: Internal
+    description: Authenticated service-to-service callbacks
+security:
+  - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    paymentServiceSecret:
+      type: apiKey
+      in: header
+      name: x-payment-service-token
+  parameters:
+    cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+      description: Opaque pagination cursor
+    limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    jobId:
+      name: job_id
+      in: path
+      required: true
+      schema:
+        type: string
+    chatId:
+      name: chat_id
+      in: path
+      required: true
+      schema:
+        type: string
+  schemas:
+    User:
+      type: object
+      required: [id, display_name, email, skills, profile_complete, status]
+      properties:
+        id: { type: string, example: user-asha }
+        display_name: { type: string, maxLength: 100, example: Asha Kumar }
+        email: { type: string, format: email, example: asha.kumar@example.com }
+        phone: { type: string, nullable: true, example: "+91 98765 43210" }
+        avatar_url: { type: string, nullable: true }
+        bio: { type: string, maxLength: 300, example: Frontend developer }
+        headline: { type: string, maxLength: 150, nullable: true }
+        location: { type: string, maxLength: 150, nullable: true }
+        education: { type: string, maxLength: 200, nullable: true }
+        institution: { type: string, maxLength: 200, nullable: true }
+        experience: { type: string, maxLength: 500, nullable: true }
+        skills:
+          type: array
+          items: { type: string }
+          example: [React, TypeScript, Figma]
+        profile_complete: { type: boolean }
+        status:
+          type: string
+          enum: [ACTIVE, LOCKED, DELETED]
+    Auth:
+      type: object
+      required: [access_token, token_type, expires_in]
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string, description: Omitted when a secure refresh cookie is used }
+        token_type: { type: string, example: Bearer }
+        expires_in: { type: integer, example: 900 }
+    RegisterRequest:
+      type: object
+      required: [display_name, email, password]
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 100 }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8, writeOnly: true }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, writeOnly: true }
+        device_name: { type: string, nullable: true }
+    RefreshRequest:
+      type: object
+      properties:
+        refresh_token: { type: string, description: Required for non-browser clients }
+    LogoutRequest:
+      type: object
+      properties:
+        refresh_token: { type: string }
+        all_devices: { type: boolean, default: false }
+    UpdateProfileRequest:
+      type: object
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 100 }
+        phone: { type: string, nullable: true }
+        avatar_url: { type: string, nullable: true }
+        bio: { type: string, maxLength: 300 }
+        headline: { type: string, maxLength: 150 }
+        location: { type: string, maxLength: 150 }
+        education: { type: string, maxLength: 200 }
+        institution: { type: string, maxLength: 200 }
+        experience: { type: string, maxLength: 500 }
+        skills:
+          type: array
+          items: { type: string }
+    Duration:
+      type: object
+      required: [value, unit]
+      properties:
+        value: { type: number, minimum: 0, exclusiveMinimum: true, example: 3 }
+        unit:
+          type: string
+          enum: [HOUR, DAY]
+    Job:
+      type: object
+      required: [id, title, description, requirements, skills, duration, pay_amount, currency, work_mode, status]
+      properties:
+        id: { type: string, example: job-501 }
+        title: { type: string, maxLength: 120 }
+        description: { type: string }
+        description_preview: { type: string }
+        requirements: { type: string }
+        skills:
+          type: array
+          items: { type: string }
+        duration: { $ref: '#/components/schemas/Duration' }
+        pay_amount: { type: integer, minimum: 1, description: Amount in paise }
+        currency: { type: string, enum: [INR] }
+        work_mode:
+          type: string
+          enum: [REMOTE, ON_SITE]
+        location: { type: string, nullable: true }
+        request_deadline: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        slots: { type: integer, enum: [1] }
+        status:
+          type: string
+          enum: [DRAFT, OPEN, FILLED, IN_PROGRESS, COMPLETED, CANCELLED, EXPIRED]
+        recruiter:
+          type: object
+          properties:
+            id: { type: string }
+            display_name: { type: string }
+            avatar_url: { type: string, nullable: true }
+        viewer:
+          type: object
+          properties:
+            is_owner: { type: boolean }
+            my_request_status:
+              type: string
+              nullable: true
+              enum: [PENDING, WITHDRAWN, REJECTED, SELECTED_PENDING_PAYMENT, ACCEPTED]
+            allowed_actions:
+              type: array
+              items: { type: string, enum: [REQUEST, UPDATE, CLOSE, REVIEW, SELECT] }
+    CreateJobRequest:
+      type: object
+      required: [title, description, requirements, duration, pay_amount, currency, work_mode, request_deadline, expires_at]
+      properties:
+        title: { type: string, maxLength: 120 }
+        description: { type: string }
+        requirements: { type: string }
+        skills:
+          type: array
+          items: { type: string }
+        duration: { $ref: '#/components/schemas/Duration' }
+        pay_amount: { type: integer, minimum: 1 }
+        currency: { type: string, enum: [INR], default: INR }
+        work_mode:
+          type: string
+          enum: [REMOTE, ON_SITE]
+        location: { type: string, nullable: true }
+        request_deadline: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
+        slots: { type: integer, enum: [1], default: 1 }
+    JobRequest:
+      type: object
+      required: [request_id, job_id, worker_id, status]
+      properties:
+        request_id: { type: string }
+        job_id: { type: string }
+        worker_id: { type: string }
+        worker_display_name: { type: string }
+        worker_avatar_url: { type: string, nullable: true }
+        worker_bio: { type: string }
+        worker_skills:
+          type: array
+          items: { type: string }
+        status:
+          type: string
+          enum: [PENDING, WITHDRAWN, REJECTED, SELECTED_PENDING_PAYMENT, ACCEPTED]
+        message: { type: string }
+        created_at: { type: string, format: date-time }
+    Selection:
+      type: object
+      required: [id, job_id, request_id, worker_id, recruiter_id, status, amount, currency]
+      properties:
+        id: { type: string }
+        job_id: { type: string }
+        request_id: { type: string }
+        worker_id: { type: string }
+        recruiter_id: { type: string }
+        status:
+          type: string
+          enum: [PENDING_PAYMENT, CONFIRMED, PAYMENT_FAILED, EXPIRED, CANCELLED]
+        amount: { type: integer, minimum: 1 }
+        currency: { type: string, enum: [INR] }
+        payment_expires_at: { type: string, format: date-time }
+    Assignment:
+      type: object
+      properties:
+        id: { type: string }
+        selection_id: { type: string }
+        job_id: { type: string }
+        worker_id: { type: string }
+        recruiter_id: { type: string }
+        status:
+          type: string
+          enum: [CONFIRMED, IN_PROGRESS, COMPLETED, CANCELLED]
+        confirmed_at: { type: string, format: date-time }
+        chat_id: { type: string, nullable: true }
+        completed_at: { type: string, nullable: true, format: date-time }
+    Chat:
+      type: object
+      required: [id, job_id, user_one_id, user_two_id]
+      properties:
+        id: { type: string }
+        job_id: { type: string }
+        user_one_id: { type: string }
+        user_two_id: { type: string }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    Message:
+      type: object
+      required: [id, chat_id, sender_id, text, created_at]
+      properties:
+        id: { type: string }
+        chat_id: { type: string }
+        sender_id: { type: string }
+        text: { type: string, minLength: 1, maxLength: 5000 }
+        created_at: { type: string, format: date-time }
+        read_at: { type: string, nullable: true, format: date-time }
+        deleted_at: { type: string, nullable: true, format: date-time }
+    Payment:
+      type: object
+      required: [id, selection_id, payer_id, payee_id, amount, currency, status]
+      properties:
+        id: { type: string }
+        selection_id: { type: string }
+        payer_id: { type: string }
+        payee_id: { type: string }
+        amount: { type: integer, minimum: 1 }
+        currency: { type: string, enum: [INR] }
+        status:
+          type: string
+          enum: [PENDING, SUCCEEDED, FAILED, REFUND_PENDING, REFUNDED, EXPIRED]
+        checkout_url: { type: string, nullable: true }
+        expires_at: { type: string, format: date-time }
+        verified_at: { type: string, nullable: true, format: date-time }
+    ErrorResponse:
+      type: object
+      required: [success, error, meta]
+      properties:
+        success: { type: boolean, example: false }
+        error:
+          type: object
+          properties:
+            code: { type: string, example: VALIDATION_ERROR }
+            message: { type: string }
+            details: { type: object, additionalProperties: true }
+        meta:
+          type: object
+          properties:
+            request_id: { type: string }
+paths:
+  /api/auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register a user
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Registered
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/User' }
+                      auth: { $ref: '#/components/schemas/Auth' }
+        '409': { description: Email already registered, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+        '422': { description: Validation error, content: { application/json: { schema: { $ref: '#/components/schemas/ErrorResponse' } } } }
+  /api/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Login succeeded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/User' }
+                      auth: { $ref: '#/components/schemas/Auth' }
+        '401': { description: Invalid credentials }
+  /api/auth/refresh:
+    post:
+      tags: [Authentication]
+      summary: Rotate refresh token and issue a new access token
+      security: []
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RefreshRequest' }
+      responses:
+        '200':
+          description: New access token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Auth' }
+        '401': { description: Invalid or reused refresh token }
+  /api/auth/logout:
+    post:
+      tags: [Authentication]
+      summary: Revoke a refresh token
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LogoutRequest' }
+      responses:
+        '204': { description: Logged out }
+  /api/users/me:
+    get:
+      tags: [Users]
+      summary: Get the authenticated profile
+      responses:
+        '200':
+          description: Current user
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      user: { $ref: '#/components/schemas/User' }
+    patch:
+      tags: [Users]
+      summary: Update the authenticated profile
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateProfileRequest' }
+      responses:
+        '200':
+          description: Updated profile
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+  /api/jobs:
+    get:
+      tags: [Jobs]
+      summary: Search open jobs
+      parameters:
+        - { name: q, in: query, schema: { type: string } }
+        - { name: work_mode, in: query, schema: { type: string, enum: [REMOTE, ON_SITE] } }
+        - { name: min_pay, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: max_pay, in: query, schema: { type: integer, minimum: 0 } }
+        - { $ref: '#/components/parameters/cursor' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200':
+          description: Job search results
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean }
+                  data:
+                    type: object
+                    properties:
+                      items:
+                        type: array
+                        items: { $ref: '#/components/schemas/Job' }
+                      next_cursor: { type: string, nullable: true }
+                      has_more: { type: boolean }
+    post:
+      tags: [Jobs]
+      summary: Create a job
+      description: Any authenticated user may create a job.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateJobRequest' }
+      responses:
+        '201':
+          description: Job created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job: { $ref: '#/components/schemas/Job' }
+  /api/jobs/{job_id}:
+    parameters:
+      - { $ref: '#/components/parameters/jobId' }
+    get:
+      tags: [Jobs]
+      summary: Get job details
+      responses:
+        '200':
+          description: Job and viewer state
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  job: { $ref: '#/components/schemas/Job' }
+        '404': { description: Job not found }
+    patch:
+      tags: [Jobs]
+      summary: Update an open job
+      description: Only the user who created the job may update it.
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateJobRequest' }
+      responses:
+        '200':
+          description: Updated job
+        '403': { description: Caller is not the job owner }
+  /api/jobs/{job_id}/close:
+    post:
+      tags: [Jobs]
+      summary: Close a job
+      parameters:
+        - { $ref: '#/components/parameters/jobId' }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string }
+      responses:
+        '200': { description: Job closed }
+  /api/jobs/{job_id}/requests:
+    parameters:
+      - { $ref: '#/components/parameters/jobId' }
+    get:
+      tags: [Requests]
+      summary: List requests for a job
+      description: Available only to the job owner.
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [PENDING, WITHDRAWN, REJECTED, SELECTED_PENDING_PAYMENT, ACCEPTED] } }
+        - { $ref: '#/components/parameters/cursor' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200':
+          description: Requests
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/JobRequest' }
+    post:
+      tags: [Requests]
+      summary: Request to join a job
+      description: Any authenticated user may join an open job.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string }
+      responses:
+        '201':
+          description: Request created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobRequest' }
+        '409': { description: An active request already exists }
+  /api/jobs/{job_id}/selections:
+    post:
+      tags: [Requests]
+      summary: Select a job requester
+      parameters:
+        - { $ref: '#/components/parameters/jobId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [request_id]
+              properties:
+                request_id: { type: string }
+      responses:
+        '201':
+          description: Selection created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Selection' }
+  /api/users/me/active-jobs:
+    get:
+      tags: [Users]
+      summary: List active jobs
+      parameters:
+        - { name: type, in: query, required: true, schema: { type: string, enum: [CREATED, JOINED] } }
+        - { $ref: '#/components/parameters/cursor' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Active jobs }
+  /api/users/me/job-history:
+    get:
+      tags: [Users]
+      summary: List job history
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [COMPLETED, CANCELLED, ALL], default: ALL } }
+        - { $ref: '#/components/parameters/cursor' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Job history }
+  /api/assignments/{assignment_id}:
+    get:
+      tags: [Jobs]
+      summary: Get assignment details
+      parameters:
+        - { name: assignment_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Assignment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Assignment' }
+  /api/chats:
+    get:
+      tags: [Chats]
+      summary: List direct conversations
+      parameters:
+        - { $ref: '#/components/parameters/cursor' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200':
+          description: Conversations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Chat' }
+  /api/chats/{chat_id}:
+    get:
+      tags: [Chats]
+      summary: Open a direct conversation
+      parameters:
+        - { $ref: '#/components/parameters/chatId' }
+      responses:
+        '200': { description: Chat, content: { application/json: { schema: { $ref: '#/components/schemas/Chat' } } } }
+  /api/chats/{chat_id}/messages:
+    get:
+      tags: [Chats]
+      summary: Get chat message history
+      parameters:
+        - { $ref: '#/components/parameters/chatId' }
+        - { name: before, in: query, schema: { type: string }, description: Return messages before this message ID }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200':
+          description: Message history
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Message' }
+  /api/chats/{chat_id}/read:
+    post:
+      tags: [Chats]
+      summary: Mark messages read
+      parameters:
+        - { $ref: '#/components/parameters/chatId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [last_read_message_id]
+              properties:
+                last_read_message_id: { type: string }
+      responses:
+        '204': { description: Read position updated }
+  /api/payments:
+    post:
+      tags: [Payments]
+      summary: Create a payment checkout
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [selection_id]
+              properties:
+                selection_id: { type: string }
+                success_url: { type: string, format: uri }
+                cancel_url: { type: string, format: uri }
+      responses:
+        '201':
+          description: Payment created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+  /api/payments/{payment_id}:
+    get:
+      tags: [Payments]
+      summary: Get payment status
+      parameters:
+        - { name: payment_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200':
+          description: Payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payment' }
+  /api/users/me/transactions:
+    get:
+      tags: [Payments]
+      summary: List payment transactions
+      parameters:
+        - { $ref: '#/components/parameters/cursor' }
+        - { $ref: '#/components/parameters/limit' }
+      responses:
+        '200': { description: Transactions }
+  /internal/payments/succeeded:
+    post:
+      tags: [Internal]
+      summary: Confirm a verified payment callback
+      security:
+        - paymentServiceSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [event_id, payment_id, selection_id, amount, currency, verified_at]
+              properties:
+                event_id: { type: string }
+                payment_id: { type: string }
+                selection_id: { type: string }
+                amount: { type: integer }
+                currency: { type: string, enum: [INR] }
+                verified_at: { type: string, format: date-time }
+      responses:
+        '200': { description: Payment confirmed and assignment created }
+        '409': { description: Event already processed or state conflict }
