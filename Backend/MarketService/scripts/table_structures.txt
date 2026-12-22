@@ -1,0 +1,371 @@
+PARTTIMEJOBS DATABASE TABLE STRUCTURES
+======================================
+
+Production databases:
+  auth_db
+  market_db
+  chat_db
+  payment_db
+
+The consolidated development migration is:
+  database/postgres.sql
+
+The market migration is unchanged:
+  backend/marketservice/migrations/0001_create_marketplace_tables.sql
+
+General rules:
+  - Users can both create and join jobs; auth users have no role column.
+  - Refresh-session and authentication-audit tables are not used; JWT authentication is stateless.
+  - Chats are direct two-user conversations only.
+  - Cross-service foreign keys are not enforced.
+
+
+TABLE: jobs
+-----------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+recruiter_id                 TEXT                                  NOT NULL
+recruiter_display_name       TEXT                                  NOT NULL
+recruiter_avatar_url         TEXT
+recruiter_bio                TEXT                                  NOT NULL, DEFAULT ''
+recruiter_skills             TEXT[]                                NOT NULL, DEFAULT '{}'
+title                        VARCHAR(120)                          NOT NULL
+description                  TEXT                                  NOT NULL
+requirements                 TEXT                                  NOT NULL
+skills                       TEXT[]                                NOT NULL, DEFAULT '{}'
+duration_value               DOUBLE PRECISION                      NOT NULL, CHECK (duration_value > 0)
+duration_unit                TEXT                                  NOT NULL, CHECK (duration_unit IN ('HOUR', 'DAY'))
+pay_amount                   BIGINT                                NOT NULL, CHECK (pay_amount > 0)
+currency                     TEXT                                  NOT NULL, CHECK (currency = 'INR')
+work_mode                    TEXT                                  NOT NULL, CHECK (work_mode IN ('REMOTE', 'ON_SITE'))
+location                     TEXT
+request_deadline             TIMESTAMPTZ                           NOT NULL
+expires_at                   TIMESTAMPTZ                           NOT NULL
+slots                        INTEGER                               NOT NULL, DEFAULT 1, CHECK (slots = 1)
+status                       TEXT                                  NOT NULL,
+                                                                   CHECK (status IN ('DRAFT', 'OPEN', 'FILLED',
+                                                                   'IN_PROGRESS', 'COMPLETED', 'CANCELLED', 'EXPIRED'))
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+updated_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+closed_at                    TIMESTAMPTZ
+
+Table constraints:
+  CHECK (request_deadline < expires_at)
+  CHECK (work_mode <> 'ON_SITE' OR (location IS NOT NULL AND length(trim(location)) > 0))
+
+Indexes:
+  jobs_open_created_idx
+    ON jobs (created_at DESC, id DESC)
+    WHERE status = 'OPEN'
+
+  jobs_recruiter_status_idx
+    ON jobs (recruiter_id, status, created_at DESC)
+
+  jobs_skills_idx
+    ON jobs USING GIN (skills)
+
+
+TABLE: job_requests
+-------------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+request_id                   TEXT                                  PRIMARY KEY
+job_id                       TEXT                                  NOT NULL, FOREIGN KEY REFERENCES jobs(id)
+worker_id                    TEXT                                  NOT NULL
+worker_display_name          TEXT                                  NOT NULL
+worker_avatar_url            TEXT
+worker_bio                   TEXT                                  NOT NULL, DEFAULT ''
+worker_skills                TEXT[]                                NOT NULL, DEFAULT '{}'
+status                       TEXT                                  NOT NULL,
+                                                                   CHECK (status IN ('PENDING', 'WITHDRAWN',
+                                                                   'REJECTED', 'SELECTED_PENDING_PAYMENT',
+                                                                   'ACCEPTED'))
+message                      TEXT                                  NOT NULL, DEFAULT ''
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+updated_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+Indexes:
+  one_active_request_per_worker
+    UNIQUE ON job_requests (job_id, worker_id)
+    WHERE status IN ('PENDING', 'SELECTED_PENDING_PAYMENT', 'ACCEPTED')
+
+  job_requests_job_status_created_idx
+    ON job_requests (job_id, status, created_at DESC, request_id DESC)
+
+  job_requests_worker_status_idx
+    ON job_requests (worker_id, status)
+
+
+TABLE: selections
+-----------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+job_id                       TEXT                                  NOT NULL, FOREIGN KEY REFERENCES jobs(id)
+request_id                   TEXT                                  NOT NULL, FOREIGN KEY REFERENCES job_requests(request_id)
+worker_id                    TEXT                                  NOT NULL
+recruiter_id                 TEXT                                  NOT NULL
+status                       TEXT                                  NOT NULL,
+                                                                   CHECK (status IN ('PENDING_PAYMENT', 'CONFIRMED',
+                                                                   'PAYMENT_FAILED', 'EXPIRED', 'CANCELLED'))
+amount                       BIGINT                                NOT NULL, CHECK (amount > 0)
+currency                     TEXT                                  NOT NULL, CHECK (currency = 'INR')
+payment_expires_at           TIMESTAMPTZ                           NOT NULL
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+updated_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+Indexes:
+  one_active_selection_per_job
+    UNIQUE ON selections (job_id)
+    WHERE status IN ('PENDING_PAYMENT', 'CONFIRMED')
+
+  one_active_selection_per_request
+    UNIQUE ON selections (request_id)
+    WHERE status IN ('PENDING_PAYMENT', 'CONFIRMED')
+
+
+TABLE: assignments
+------------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+selection_id                 TEXT                                  NOT NULL, UNIQUE,
+                                                                   FOREIGN KEY REFERENCES selections(id)
+job_id                       TEXT                                  NOT NULL, FOREIGN KEY REFERENCES jobs(id)
+worker_id                    TEXT                                  NOT NULL
+recruiter_id                 TEXT                                  NOT NULL
+status                       TEXT                                  NOT NULL,
+                                                                   CHECK (status IN ('CONFIRMED', 'IN_PROGRESS',
+                                                                   'COMPLETED', 'CANCELLED'))
+confirmed_at                 TIMESTAMPTZ                           NOT NULL
+chat_id                      TEXT
+completed_at                 TIMESTAMPTZ
+submission_summary           TEXT
+proof_photo_url              TEXT
+submitted_at                 TIMESTAMPTZ
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+Indexes:
+  assignments_worker_status_idx
+    ON assignments (worker_id, status, created_at DESC)
+
+  assignments_recruiter_status_idx
+    ON assignments (recruiter_id, status, created_at DESC)
+
+
+TABLE: processed_payment_events
+-------------------------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+event_id                     TEXT                                  PRIMARY KEY
+payment_id                   TEXT                                  NOT NULL
+selection_id                 TEXT                                  NOT NULL,
+                                                                   FOREIGN KEY REFERENCES selections(id)
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+
+TABLE: outbox_events
+--------------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+event_type                   TEXT                                  NOT NULL
+payload                      JSONB                                 NOT NULL
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+published_at                 TIMESTAMPTZ
+
+Indexes:
+  outbox_unpublished_idx
+    ON outbox_events (created_at)
+    WHERE published_at IS NULL
+
+
+AUTH DATABASE
+=============
+
+TABLE: user
+-------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+display_name                 VARCHAR(100)                          NOT NULL
+email                        VARCHAR(320)                          NOT NULL
+password_hash                TEXT                                  NOT NULL
+phone                        VARCHAR(30)
+avatar_url                   TEXT
+bio                          VARCHAR(300)                          NOT NULL, DEFAULT ''
+headline                     VARCHAR(150)
+location                     VARCHAR(150)
+education                    VARCHAR(200)
+institution                  VARCHAR(200)
+experience                   VARCHAR(500)
+skills                       TEXT[]                                NOT NULL, DEFAULT '{}'
+profile_complete             BOOLEAN                               NOT NULL, DEFAULT FALSE
+status                       TEXT                                  NOT NULL, DEFAULT 'ACTIVE',
+                                                                   CHECK (status IN ('ACTIVE', 'LOCKED', 'DELETED'))
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+updated_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+Indexes:
+  auth_users_email_unique_idx
+    UNIQUE     ON user (lower(email))
+
+  auth_users_skills_gin_idx
+    ON user USING GIN (skills)
+
+
+CHAT DATABASE
+=============
+
+TABLE: chat
+------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+job_id                       TEXT                                  NOT NULL
+user_one_id                  TEXT                                  NOT NULL
+user_two_id                  TEXT                                  NOT NULL
+expires_at                   TIMESTAMPTZ                           NOT NULL
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+Table constraint:
+  CHECK (user_one_id <> user_two_id)
+
+Indexes:
+  chat_job_users_unique_idx
+    UNIQUE ON chat (
+      job_id,
+      LEAST(user_one_id, user_two_id),
+      GREATEST(user_one_id, user_two_id)
+    )
+
+
+TABLE: message
+---------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+chat_id                      TEXT                                  NOT NULL,
+                                                                   FOREIGN KEY REFERENCES chat(id) ON DELETE CASCADE
+sender_id                    TEXT                                  NOT NULL
+text                         TEXT                                  NOT NULL,
+                                                                   CHECK (char_length(text) BETWEEN 1 AND 5000)
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+read_at                      TIMESTAMPTZ
+deleted_at                   TIMESTAMPTZ
+
+Indexes:
+  chat_messages_history_idx
+    ON message (chat_id, created_at DESC, id DESC)
+
+
+TABLE: chat_read
+----------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+chat_id                      TEXT                                  NOT NULL,
+                                                                   FOREIGN KEY REFERENCES chat(id) ON DELETE CASCADE
+user_id                      TEXT                                  NOT NULL
+last_read_message_id         TEXT
+updated_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+Primary key:
+  (chat_id, user_id)
+
+
+PAYMENT DATABASE
+================
+
+TABLE: payment
+---------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+selection_id                 TEXT                                  NOT NULL
+payer_id                     TEXT                                  NOT NULL
+payee_id                     TEXT                                  NOT NULL
+amount                       BIGINT                                NOT NULL, CHECK (amount > 0)
+currency                     TEXT                                  NOT NULL, CHECK (currency = 'INR')
+status                       TEXT                                  NOT NULL,
+                                                                   CHECK (status IN ('PENDING', 'SUCCEEDED',
+                                                                   'FAILED', 'REFUND_PENDING', 'REFUNDED', 'EXPIRED'))
+provider                     TEXT                                  NOT NULL
+provider_reference           TEXT
+checkout_url                 TEXT
+expires_at                   TIMESTAMPTZ                           NOT NULL
+verified_at                  TIMESTAMPTZ
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+updated_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+Indexes:
+  payment_selection_unique_idx
+    UNIQUE ON payment (selection_id)
+
+  payment_provider_reference_unique_idx
+    UNIQUE ON payment (provider_reference)
+    WHERE provider_reference IS NOT NULL
+
+
+TABLE: payment_transaction
+--------------------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+payment_id                   TEXT                                  NOT NULL,
+                                                                   FOREIGN KEY REFERENCES payment(id)
+job_id                       TEXT                                  NOT NULL
+type                         TEXT                                  NOT NULL,
+                                                                   CHECK (type IN ('JOB_PAYMENT', 'REFUND', 'ADJUSTMENT'))
+amount                       BIGINT                                NOT NULL, CHECK (amount > 0)
+currency                     TEXT                                  NOT NULL, CHECK (currency = 'INR')
+status                       TEXT                                  NOT NULL,
+                                                                   CHECK (status IN ('SUCCEEDED', 'FAILED',
+                                                                   'PENDING', 'REFUND_PENDING'))
+provider_event_id            TEXT                                  NOT NULL
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+Indexes:
+  payment_provider_event_unique_idx
+    UNIQUE ON payment_transaction (provider_event_id)
+
+  payment_transactions_payment_created_idx
+    ON payment_transaction (payment_id, created_at DESC)
+
+
+TABLE: payment_webhook_event
+----------------------------
+
+Column                       Type                                  Constraints / Default
+---------------------------- ------------------------------------- ------------------------------------------------
+id                           TEXT                                  PRIMARY KEY
+provider_event_id            TEXT                                  NOT NULL
+payment_id                   TEXT
+event_type                   TEXT                                  NOT NULL
+payload                      JSONB                                 NOT NULL
+processed_at                 TIMESTAMPTZ
+created_at                   TIMESTAMPTZ                           NOT NULL, DEFAULT NOW()
+
+Indexes:
+  payment_webhook_provider_event_unique_idx
+    UNIQUE ON payment_webhook_event (provider_event_id)
+
+
+
+
+
+
+
+
