@@ -8,8 +8,22 @@ In the project directory, you can run:
 
 ### `npm start`
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+Starts the React development server. For the LAN demo, build the frontend and
+serve it through Nginx instead:
+
+```powershell
+npm run build
+```
+
+With the repository's Nginx config loaded, open `http://localhost` locally or
+`http://<host-LAN-IP>` from a device on the same network. Nginx serves the
+frontend and proxies API/WebSocket requests to backend services on loopback.
+Only Nginx needs to be reachable from other devices; keep this demo on a
+trusted network.
+
+Leave `REACT_APP_API_HOST` empty to use the same origin as the frontend. Set it
+to a host only if you later need to override the Nginx host. Use `.env.example`
+as a template; `.env` is local and ignored by Git.
 
 The page will reload when you make changes.\
 You may also see any lint errors in the console.
