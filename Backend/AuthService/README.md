@@ -1,23 +1,20 @@
 # Simple Auth Service
 
-A beginner-friendly Spring Boot service with PostgreSQL storage and BCrypt password hashing.
-It contains only five Java classes and provides registration and login endpoints.
+A Spring Boot service with PostgreSQL storage and BCrypt password hashing.
+It provides registration, login, and sanitized public profile discovery.
 
 ## Run the application
 
-1. Install Java 17+, Maven, and PostgreSQL.
-2. Create a PostgreSQL database called `auth_service`.
-3. Set your database password and start the service in PowerShell:
+1. Install Java 17+ and Maven.
+2. Copy `.env.example` to `.env` and set the Render database credentials. AuthService and ChatService use the Singapore database.
+3. Start the service from this directory:
 
 ```powershell
-$env:DB_URL = "jdbc:postgresql://localhost:5432/auth_service"
-$env:DB_USERNAME = "postgres"
-$env:DB_PASSWORD = "your-postgres-password"
 mvn spring-boot:run
 ```
 
-The service starts at `http://localhost:8081`. The database tables are created or
-updated automatically by JPA.
+The service starts at `http://localhost:8081`. `schema.sql` creates the AuthService
+table on startup; Hibernate validates the resulting schema.
 
 ## Test with Postman
 
@@ -53,3 +50,10 @@ again returns `409 Conflict`.
 
 Expected: `200 OK` and `Login successful`. A wrong password returns `401 Unauthorized`.
 Passwords are stored as BCrypt hashes; the API never returns a password.
+
+## Public people directory
+
+`GET /api/users/search?name=Alex&limit=20` searches active users by a case-insensitive
+name substring. The query requires at least two characters and returns at most 50
+profiles. Public search and profile responses include work-profile fields only;
+email and phone numbers are not returned.
