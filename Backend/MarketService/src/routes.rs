@@ -17,15 +17,22 @@ use crate::{
     error::ApiError,
     extract::{ApiJson, ApiQuery},
     models::{
-        ActiveJobRole, ActiveJobsQuery, ActiveJobsResponse, AssignmentDetail,
-        AssignmentDetailResponse, AssignmentJobSummary, CloseJobRequest, CloseJobResponse,
-        ClosedJob, CreateJobRequest, CreateJobRequestMessage, CreateJobResponse, CreatedJob,
-        JobDetailResponse, JobHistoryItem, JobHistoryQuery, JobHistoryResponse, JobListQuery,
-        JobListResponse, JobRequest, JobRequestResponse, JobRequestsQuery, JobRequestsResponse,
-        JobRow, PatchJobRequest, PaymentSucceededEvent, PaymentSucceededResponse, RecruiterSummary,
-        RecruitingJobSummary, RequestRow, RequestStatus, SelectWorkerRequest, Selection,
-        SelectionResponse, SelectionRow, UpdateJobResponse, UpdatedJob, ViewerState, WorkMode,
-        WorkerProfile, WorkingJobSummary, page_limit,
+        ActiveJobRole, ActiveJobsQuery, ActiveJobsResponse, ApplicationItem, ApplicationsResponse,
+        AssignmentCompletionResponse, AssignmentDetail, AssignmentDetailResponse,
+        AssignmentJobSummary, AssignmentReportContextResponse, AssignmentReportUpdateResponse,
+        CloseJobRequest, CloseJobResponse, ClosedJob, CreateJobRequest, CreateJobRequestMessage,
+        CreateJobResponse, CreatedJob, JobDetailResponse, JobHistoryItem, JobHistoryQuery,
+        JobHistoryResponse, JobListQuery, JobListResponse, JobRequest, JobRequestResponse,
+        JobRequestsQuery, JobRequestsResponse, JobRow, MyAssignment, MyAssignmentsResponse,
+        OpenAssignmentReportRequest, PatchJobRequest, PaymentSucceededEvent,
+        PaymentSucceededResponse, PendingSelectionResponse, RecruiterSummary, RecruitingJobSummary,
+        ReportSettlementOutcome, RequestRow, RequestStatus, ResolveAssignmentReportRequest,
+        ReviewWorkSubmissionRequest, SelectWorkerRequest, Selection, SelectionResponse,
+        SelectionRow, SubmitAssignmentRatingRequest, SubmitWorkSubmissionRequest,
+        UpdateJobResponse, UpdatedJob, UserRatingSummary, ViewerState, WithdrawApplicationResponse,
+        WorkMode, WorkSubmission, WorkSubmissionDecision, WorkSubmissionResponse,
+        WorkSubmissionReviewResponse, WorkSubmissionsResponse, WorkerProfile, WorkingJobSummary,
+        page_limit,
     },
     state::AppState,
 };
@@ -105,16 +112,15 @@ pub async fn create_job(
     ApiJson(request): ApiJson<CreateJobRequest>,
 ) -> Result<Json<CreateJobResponse>, ApiError> {
     let user = auth::required_user(&headers, &state)?;
-    auth::require_role(&user, "RECRUITER")?;
     request.validate()?;
 
     let id = new_id("job");
     let job = sqlx::query_as::<_, CreatedJob>(
-        "INSERT INTO jobs (id, recruiter_id, recruiter_display_name, recruiter_avatar_url, \
+        "INSERT INTO jobs (id, uid, recruiter_id, recruiter_display_name, recruiter_avatar_url, \
          recruiter_bio, recruiter_skills, title, description, requirements, skills, duration_value, \
          duration_unit, pay_amount, currency, work_mode, location, request_deadline, \
          expires_at, slots, status) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'INR', $14, $15, $16, $17, 1, 'OPEN') \
+         VALUES ($1, $2, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'INR', $14, $15, $16, $17, 1, 'OPEN') \
          RETURNING id, recruiter_id, title, status, pay_amount, currency, created_at",
     )
     .bind(id)
@@ -166,11 +172,7 @@ pub async fn get_job(
                 "CLOSE".to_owned(),
                 "VIEW_REQUESTS".to_owned(),
             ]);
-        } else if !is_owner
-            && user.role.as_deref() == Some("WORKER")
-            && job.status == "OPEN"
-            && my_request_status.is_none()
-        {
+        } else if !is_owner && job.status == "OPEN" && my_request_status.is_none() {
             allowed_actions.push("REQUEST".to_owned());
         }
 
@@ -332,7 +334,6 @@ pub async fn create_request(
     ApiJson(request): ApiJson<CreateJobRequestMessage>,
 ) -> Result<Json<JobRequestResponse>, ApiError> {
     let user = auth::required_user(&headers, &state)?;
-    auth::require_role(&user, "WORKER")?;
     request.validate()?;
 
     let mut tx = state.pool.begin().await.map_err(database_error)?;
@@ -384,8 +385,10 @@ pub async fn list_requests(
     ApiQuery(query): ApiQuery<JobRequestsQuery>,
 ) -> Result<Json<JobRequestsResponse>, ApiError> {
     let user = auth::required_user(&headers, &state)?;
-    let job = find_job(&state.pool, &job_id).await?;
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+    let job = find_job_for_update(&mut tx, &job_id).await?;
     ensure_owner(&user, &job.recruiter_id)?;
+    expire_pending_selection(&mut tx, &job_id).await?;
 
     let cursor = parse_cursor(query.cursor.as_deref())?;
     let limit = page_limit(query.limit);
@@ -393,7 +396,8 @@ pub async fn list_requests(
     let mut rows = sqlx::query_as::<_, RequestRow>(
         "SELECT request_id, job_id, worker_id, worker_display_name, worker_avatar_url, \
          worker_bio, worker_skills, status, message, created_at FROM job_requests \
-         WHERE job_id = $1 AND status = $2 \
+         WHERE job_id = $1 AND (($2 = 'PENDING' AND status IN ('PENDING', 'SELECTED_PENDING_PAYMENT')) \
+           OR status = $2) \
            AND ($3::TIMESTAMPTZ IS NULL OR (created_at, request_id) < ($3, $4)) \
          ORDER BY created_at DESC, request_id DESC LIMIT $5",
     )
@@ -402,7 +406,7 @@ pub async fn list_requests(
     .bind(cursor.as_ref().map(|(created_at, _)| *created_at))
     .bind(cursor.as_ref().map(|(_, id)| id.as_str()))
     .bind(limit + 1)
-    .fetch_all(&state.pool)
+    .fetch_all(&mut *tx)
     .await
     .map_err(database_error)?;
 
@@ -414,6 +418,7 @@ pub async fn list_requests(
     } else {
         None
     };
+    tx.commit().await.map_err(database_error)?;
     Ok(Json(JobRequestsResponse {
         job_id,
         items: rows.iter().map(RequestRow::summary).collect(),
@@ -436,6 +441,23 @@ pub async fn select_worker(
     }
 
     expire_pending_selection(&mut tx, &job_id).await?;
+    let existing_selection = sqlx::query_as::<_, SelectionRow>(
+        "SELECT id, job_id, request_id, worker_id, recruiter_id, status, amount, currency, \
+         payment_expires_at FROM selections WHERE job_id = $1 AND request_id = $2 \
+         AND status = 'PENDING_PAYMENT'",
+    )
+    .bind(&job_id)
+    .bind(&request.request_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    if let Some(selection) = existing_selection {
+        tx.commit().await.map_err(database_error)?;
+        return Ok(Json(SelectionResponse {
+            selection: Selection::from(selection),
+        }));
+    }
+
     let pending = sqlx::query_scalar::<_, bool>(
         "SELECT EXISTS(SELECT 1 FROM selections WHERE job_id = $1 \
          AND status IN ('PENDING_PAYMENT', 'CONFIRMED'))",
@@ -463,6 +485,20 @@ pub async fn select_worker(
     .ok_or_else(ApiError::not_found)?;
     if request_row.status != "PENDING" {
         return Err(ApiError::conflict("Only pending requests can be selected."));
+    }
+
+    let already_working = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM assignments WHERE worker_id = $1 \
+         AND status IN ('CONFIRMED', 'IN_PROGRESS'))",
+    )
+    .bind(&request_row.worker_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    if already_working {
+        return Err(ApiError::conflict(
+            "This applicant is already working on another active job.",
+        ));
     }
 
     let selection_id = new_id("sel");
@@ -502,6 +538,31 @@ pub async fn select_worker(
     }))
 }
 
+pub async fn pending_selection(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
+) -> Result<Json<PendingSelectionResponse>, ApiError> {
+    let user = auth::required_user(&headers, &state)?;
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+    let job = find_job_for_update(&mut tx, &job_id).await?;
+    ensure_owner(&user, &job.recruiter_id)?;
+    expire_pending_selection(&mut tx, &job_id).await?;
+
+    let selection = sqlx::query_as::<_, SelectionRow>(
+        "SELECT id, job_id, request_id, worker_id, recruiter_id, status, amount, currency, \
+         payment_expires_at FROM selections WHERE job_id = $1 AND status = 'PENDING_PAYMENT'",
+    )
+    .bind(&job_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?
+    .map(Selection::from);
+    tx.commit().await.map_err(database_error)?;
+
+    Ok(Json(PendingSelectionResponse { selection }))
+}
+
 pub async fn active_jobs(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -514,9 +575,11 @@ pub async fn active_jobs(
     match query.role {
         ActiveJobRole::Working => {
             let mut rows = sqlx::query_as::<_, WorkingRow>(
-                "SELECT a.id AS assignment_id, a.created_at, j.id AS job_id, j.title, \
-                 j.recruiter_id, j.recruiter_display_name, a.status, j.pay_amount, \
-                 j.currency, j.duration_value, j.duration_unit, j.expires_at \
+                "SELECT a.id AS assignment_id, a.created_at, a.confirmed_at, j.id AS job_id, j.title, \
+                j.recruiter_id, j.recruiter_display_name, a.status, j.pay_amount, \
+                 j.currency, j.duration_value, j.duration_unit, j.expires_at, a.chat_id, \
+                 a.active_report_id, \
+                 a.submission_status, a.review_feedback, a.submitted_at \
                  FROM assignments a JOIN jobs j ON j.id = a.job_id \
                  WHERE a.worker_id = $1 AND a.status IN ('CONFIRMED', 'IN_PROGRESS') \
                    AND ($2::TIMESTAMPTZ IS NULL OR (a.created_at, a.id) < ($2, $3)) \
@@ -540,7 +603,10 @@ pub async fn active_jobs(
             let items = rows
                 .into_iter()
                 .map(|row| WorkingJobSummary {
+                    assignment_id: row.assignment_id,
                     job_id: row.job_id,
+                    chat_id: row.chat_id,
+                    active_report_id: row.active_report_id,
                     title: row.title,
                     recruiter: RecruiterSummary {
                         id: row.recruiter_id,
@@ -553,7 +619,11 @@ pub async fn active_jobs(
                         value: row.duration_value,
                         unit: duration_unit(&row.duration_unit),
                     },
+                    start_time: row.confirmed_at,
                     expires_at: row.expires_at,
+                    submission_status: row.submission_status,
+                    review_feedback: row.review_feedback,
+                    submitted_at: row.submitted_at,
                 })
                 .collect();
             Ok(Json(ActiveJobsResponse {
@@ -569,7 +639,7 @@ pub async fn active_jobs(
                  (SELECT COUNT(*) FROM job_requests r WHERE r.job_id = j.id \
                    AND r.status IN ('PENDING', 'SELECTED_PENDING_PAYMENT')) AS request_count, \
                  j.pay_amount, j.currency, j.expires_at, j.created_at \
-                 FROM jobs j WHERE j.recruiter_id = $1 \
+                 FROM jobs j WHERE j.uid = $1 \
                    AND j.status IN ('OPEN', 'FILLED', 'IN_PROGRESS') \
                    AND ($2::TIMESTAMPTZ IS NULL OR (j.created_at, j.id) < ($2, $3)) \
                  ORDER BY j.created_at DESC, j.id DESC LIMIT $4",
@@ -626,7 +696,9 @@ pub async fn job_history(
     let cursor = parse_cursor(query.cursor.as_deref())?;
     let limit = page_limit(query.limit);
     let mut rows = sqlx::query_as::<_, HistoryRow>(
-        "SELECT a.id AS assignment_id, a.created_at, a.job_id, j.title, \
+        "SELECT a.id AS assignment_id, a.created_at, a.confirmed_at AS start_time, \
+         CASE WHEN a.worker_id = $1 THEN a.worker_id ELSE a.recruiter_id END AS uid, \
+         a.job_id, j.title, \
          CASE WHEN a.worker_id = $1 THEN 'WORKER' ELSE 'RECRUITER' END AS role, \
          a.status, a.completed_at, j.pay_amount, j.currency \
          FROM assignments a JOIN jobs j ON j.id = a.job_id \
@@ -657,6 +729,101 @@ pub async fn job_history(
     Ok(Json(JobHistoryResponse {
         items: rows.into_iter().map(Into::into).collect(),
         next_cursor,
+    }))
+}
+
+pub async fn my_applications(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiQuery(query): ApiQuery<JobHistoryQuery>,
+) -> Result<Json<ApplicationsResponse>, ApiError> {
+    let user = auth::required_user(&headers, &state)?;
+    let cursor = parse_cursor(query.cursor.as_deref())?;
+    let limit = page_limit(query.limit);
+
+    let mut rows = sqlx::query_as::<_, ApplicationRow>(
+        "SELECT r.request_id, r.job_id, j.title, r.status, r.message, r.created_at, r.updated_at, \
+         j.recruiter_id, j.recruiter_display_name, j.recruiter_avatar_url, j.pay_amount, j.currency \
+         FROM job_requests r JOIN jobs j ON j.id = r.job_id \
+         WHERE r.worker_id = $1 \
+           AND ($2::TIMESTAMPTZ IS NULL OR (r.created_at, r.request_id) < ($2, $3)) \
+         ORDER BY r.created_at DESC, r.request_id DESC LIMIT $4",
+    )
+    .bind(&user.id)
+    .bind(cursor.as_ref().map(|(created_at, _)| *created_at))
+    .bind(cursor.as_ref().map(|(_, id)| id.as_str()))
+    .bind(limit + 1)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(database_error)?;
+
+    let has_more = rows.len() as i64 > limit;
+    rows.truncate(limit as usize);
+    let next_cursor = if has_more {
+        rows.last()
+            .map(|row| format_cursor(row.created_at, &row.request_id))
+    } else {
+        None
+    };
+
+    Ok(Json(ApplicationsResponse {
+        items: rows.into_iter().map(ApplicationItem::from).collect(),
+        next_cursor,
+    }))
+}
+
+pub async fn withdraw_application(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path((job_id, request_id)): Path<(String, String)>,
+) -> Result<Json<WithdrawApplicationResponse>, ApiError> {
+    let user = auth::required_user(&headers, &state)?;
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+
+    let request_row = sqlx::query_as::<_, (String, String)>(
+        "SELECT worker_id, status FROM job_requests \
+         WHERE request_id = $1 AND job_id = $2 FOR UPDATE",
+    )
+    .bind(&request_id)
+    .bind(&job_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(ApiError::not_found)?;
+    let (worker_id, status) = request_row;
+    if worker_id != user.id {
+        return Err(ApiError::forbidden());
+    }
+    if !matches!(status.as_str(), "PENDING" | "SELECTED_PENDING_PAYMENT") {
+        return Err(ApiError::conflict(
+            "Only pending applications can be cancelled.",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE job_requests SET status = 'WITHDRAWN', updated_at = NOW() \
+         WHERE request_id = $1 AND job_id = $2",
+    )
+    .bind(&request_id)
+    .bind(&job_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    sqlx::query(
+        "UPDATE selections SET status = 'CANCELLED', updated_at = NOW() \
+         WHERE request_id = $1 AND job_id = $2 AND status = 'PENDING_PAYMENT'",
+    )
+    .bind(&request_id)
+    .bind(&job_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    tx.commit().await.map_err(database_error)?;
+    Ok(Json(WithdrawApplicationResponse {
+        request_id,
+        status: "WITHDRAWN".to_owned(),
     }))
 }
 
@@ -708,6 +875,452 @@ pub async fn assignment_detail(
                 skills: row.other_skills,
             },
         },
+    }))
+}
+
+pub async fn my_assignments(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<MyAssignmentsResponse>, ApiError> {
+    let user = auth::required_user(&headers, &state)?;
+    let items = sqlx::query_as::<_, MyAssignment>(
+        "SELECT a.id AS assignment_id, a.job_id, j.title, a.status, \
+         CASE WHEN a.worker_id = $1 THEN a.recruiter_id ELSE a.worker_id END AS other_user_id, \
+         CASE WHEN a.worker_id = $1 THEN j.recruiter_display_name ELSE r.worker_display_name END AS other_display_name, \
+         CASE WHEN a.worker_id = $1 THEN a.worker_completed_at ELSE a.recruiter_completed_at END AS my_completed_at, \
+         CASE WHEN a.worker_id = $1 THEN a.recruiter_completed_at ELSE a.worker_completed_at END AS other_completed_at, \
+         a.completed_at, rating.rating AS my_rating, a.submission_status, a.review_feedback, \
+         a.submitted_at, CASE WHEN a.worker_id = $1 THEN 'WORKER' ELSE 'RECRUITER' END AS participant_role, \
+         a.chat_id, a.active_report_id, a.has_been_reported, a.confirmed_at + ((j.duration_value * \
+         CASE WHEN j.duration_unit = 'DAY' THEN 24 ELSE 1 END + 3) * INTERVAL '1 hour') AS chat_expires_at \
+         FROM assignments a JOIN jobs j ON j.id = a.job_id \
+         JOIN selections s ON s.id = a.selection_id \
+         JOIN job_requests r ON r.request_id = s.request_id \
+         LEFT JOIN assignment_ratings rating ON rating.assignment_id = a.id AND rating.rater_id = $1 \
+         WHERE a.worker_id = $1 OR a.recruiter_id = $1 \
+         ORDER BY a.created_at DESC, a.id DESC",
+    )
+    .bind(&user.id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(database_error)?;
+
+    Ok(Json(MyAssignmentsResponse { items }))
+}
+
+pub async fn my_work_submissions(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<WorkSubmissionsResponse>, ApiError> {
+    let user = auth::required_user(&headers, &state)?;
+    let items = sqlx::query_as::<_, WorkSubmission>(
+        "SELECT a.id AS assignment_id, a.job_id, j.title AS job_title, a.worker_id, \
+         r.worker_display_name, a.status AS assignment_status, a.submission_status, \
+         a.submission_summary, a.submission_message, a.proof_photo_url, a.submitted_at, \
+         a.review_feedback, a.reviewed_at \
+         FROM assignments a JOIN jobs j ON j.id = a.job_id \
+         JOIN selections s ON s.id = a.selection_id \
+         JOIN job_requests r ON r.request_id = s.request_id \
+         WHERE a.recruiter_id = $1 AND a.submission_status <> 'NONE' \
+         ORDER BY a.submitted_at DESC, a.id DESC",
+    )
+    .bind(&user.id)
+    .fetch_all(&state.pool)
+    .await
+    .map_err(database_error)?;
+    Ok(Json(WorkSubmissionsResponse { items }))
+}
+
+pub async fn submit_work_submission(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(assignment_id): Path<String>,
+    ApiJson(request): ApiJson<SubmitWorkSubmissionRequest>,
+) -> Result<Json<WorkSubmissionResponse>, ApiError> {
+    let summary = request.summary.trim();
+    if summary.is_empty() || summary.chars().count() > 2_000 {
+        return Err(ApiError::bad_request(
+            "Work summary must contain 1 to 2,000 characters.",
+        ));
+    }
+    let message = request
+        .message
+        .map(|message| message.trim().to_owned())
+        .filter(|message| !message.is_empty());
+    if message
+        .as_ref()
+        .is_some_and(|message| message.chars().count() > 1_000)
+    {
+        return Err(ApiError::bad_request(
+            "Message must be 1,000 characters or fewer.",
+        ));
+    }
+    let supported_image_type = [
+        "data:image/jpeg;base64,",
+        "data:image/png;base64,",
+        "data:image/webp;base64,",
+        "data:image/gif;base64,",
+    ]
+    .iter()
+    .any(|prefix| request.proof_photo_url.starts_with(prefix));
+    if request.proof_photo_url.len() > 1_500_000 || !supported_image_type {
+        return Err(ApiError::bad_request(
+            "Attach a valid image smaller than 1 MB.",
+        ));
+    }
+
+    let user = auth::required_user(&headers, &state)?;
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+    let assignment = sqlx::query_as::<_, SubmissionAssignmentRow>(
+        "SELECT a.id, a.status, a.submission_status, a.confirmed_at, a.active_report_id, \
+         j.duration_value, j.duration_unit FROM assignments a JOIN jobs j ON j.id = a.job_id \
+         WHERE a.id = $1 AND a.worker_id = $2 FOR UPDATE OF a",
+    )
+    .bind(&assignment_id)
+    .bind(&user.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(ApiError::not_found)?;
+
+    if !matches!(assignment.status.as_str(), "CONFIRMED" | "IN_PROGRESS") {
+        return Err(ApiError::conflict(
+            "Only active work can receive a submission.",
+        ));
+    }
+    if assignment.active_report_id.is_some() {
+        return Err(ApiError::conflict(
+            "Work submissions are paused while this assignment report is reviewed.",
+        ));
+    }
+    let minimum_work_seconds = match assignment.duration_unit.as_str() {
+        "HOUR" => assignment.duration_value * 1_800.0,
+        "DAY" => assignment.duration_value * 43_200.0,
+        _ => return Err(ApiError::internal()),
+    };
+    if !minimum_work_seconds.is_finite()
+        || minimum_work_seconds <= 0.0
+        || minimum_work_seconds.ceil() > i64::MAX as f64
+    {
+        return Err(ApiError::internal());
+    }
+    let earliest_submission = assignment
+        .confirmed_at
+        .checked_add_signed(Duration::seconds(minimum_work_seconds.ceil() as i64))
+        .ok_or_else(ApiError::internal)?;
+    if Utc::now() < earliest_submission {
+        return Err(ApiError::conflict(
+            "At least half of the estimated work time must pass before submission.",
+        ));
+    }
+    if matches!(
+        assignment.submission_status.as_str(),
+        "PENDING_REVIEW" | "APPROVED"
+    ) {
+        return Err(ApiError::conflict(
+            "This submission is already awaiting review or approved.",
+        ));
+    }
+
+    let submitted_at = Utc::now();
+    sqlx::query(
+        "UPDATE assignments SET status = 'IN_PROGRESS', submission_status = 'PENDING_REVIEW', \
+         submission_summary = $2, submission_message = $3, proof_photo_url = $4, \
+         submitted_at = $5, worker_completed_at = $5, review_feedback = NULL, reviewed_at = NULL \
+         WHERE id = $1",
+    )
+    .bind(&assignment.id)
+    .bind(summary)
+    .bind(message)
+    .bind(&request.proof_photo_url)
+    .bind(submitted_at)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    tx.commit().await.map_err(database_error)?;
+
+    Ok(Json(WorkSubmissionResponse {
+        assignment_id: assignment.id,
+        submission_status: "PENDING_REVIEW".to_owned(),
+        submitted_at,
+    }))
+}
+
+pub async fn review_work_submission(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(assignment_id): Path<String>,
+    ApiJson(request): ApiJson<ReviewWorkSubmissionRequest>,
+) -> Result<Json<WorkSubmissionReviewResponse>, ApiError> {
+    request.validate()?;
+    let user = auth::required_user(&headers, &state)?;
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+    let assignment = sqlx::query_as::<_, ReviewAssignmentRow>(
+        "SELECT id, job_id, status, submission_status, active_report_id \
+         FROM assignments WHERE id = $1 AND recruiter_id = $2 FOR UPDATE",
+    )
+    .bind(&assignment_id)
+    .bind(&user.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(ApiError::not_found)?;
+
+    if assignment.submission_status != "PENDING_REVIEW" {
+        return Err(ApiError::conflict(
+            "Only pending work submissions can be reviewed.",
+        ));
+    }
+    if assignment.active_report_id.is_some() {
+        return Err(ApiError::conflict(
+            "Work submissions are paused while this assignment report is reviewed.",
+        ));
+    }
+
+    let feedback = request
+        .feedback
+        .as_deref()
+        .map(str::trim)
+        .filter(|feedback| !feedback.is_empty())
+        .map(str::to_owned);
+
+    let (assignment_status, submission_status) = match request.decision {
+        WorkSubmissionDecision::Approve => {
+            sqlx::query(
+                "UPDATE assignments SET status = 'COMPLETED', submission_status = 'APPROVED', \
+                 review_feedback = $2, reviewed_at = NOW(), \
+                 worker_completed_at = COALESCE(worker_completed_at, submitted_at), \
+                 recruiter_completed_at = NOW(), completed_at = NOW() WHERE id = $1",
+            )
+            .bind(&assignment.id)
+            .bind(&feedback)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            sqlx::query(
+                "UPDATE jobs SET status = 'COMPLETED', closed_at = COALESCE(closed_at, NOW()), \
+                 updated_at = NOW() WHERE id = $1 AND status IN ('FILLED', 'IN_PROGRESS')",
+            )
+            .bind(&assignment.job_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            ("COMPLETED", "APPROVED")
+        }
+        WorkSubmissionDecision::RequestChanges => {
+            sqlx::query(
+                "UPDATE assignments SET submission_status = 'CHANGES_REQUESTED', \
+                 review_feedback = $2, reviewed_at = NOW(), worker_completed_at = NULL \
+                 WHERE id = $1",
+            )
+            .bind(&assignment.id)
+            .bind(&feedback)
+            .execute(&mut *tx)
+            .await
+            .map_err(database_error)?;
+            (assignment.status.as_str(), "CHANGES_REQUESTED")
+        }
+    };
+
+    tx.commit().await.map_err(database_error)?;
+    Ok(Json(WorkSubmissionReviewResponse {
+        assignment_id: assignment.id,
+        assignment_status: assignment_status.to_owned(),
+        submission_status: submission_status.to_owned(),
+        review_feedback: feedback,
+    }))
+}
+
+pub async fn complete_assignment(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(assignment_id): Path<String>,
+) -> Result<Json<AssignmentCompletionResponse>, ApiError> {
+    let user = auth::required_user(&headers, &state)?;
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+    let mut assignment = sqlx::query_as::<_, CompletionAssignmentRow>(
+        "SELECT id, job_id, worker_id, status, worker_completed_at, \
+         recruiter_completed_at, completed_at, submission_status, active_report_id FROM assignments \
+         WHERE id = $1 AND (worker_id = $2 OR recruiter_id = $2) FOR UPDATE",
+    )
+    .bind(&assignment_id)
+    .bind(&user.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(ApiError::not_found)?;
+
+    if !matches!(
+        assignment.status.as_str(),
+        "CONFIRMED" | "IN_PROGRESS" | "COMPLETED"
+    ) {
+        return Err(ApiError::conflict(
+            "Only active work can be marked complete.",
+        ));
+    }
+
+    if matches!(
+        assignment.submission_status.as_str(),
+        "PENDING_REVIEW" | "CHANGES_REQUESTED"
+    ) {
+        return Err(ApiError::conflict(
+            "Resolve the work submission review before confirming completion.",
+        ));
+    }
+    if assignment.active_report_id.is_some() {
+        return Err(ApiError::conflict(
+            "Resolve the active report before confirming completion.",
+        ));
+    }
+
+    if assignment.worker_id == user.id {
+        assignment.worker_completed_at =
+            Some(assignment.worker_completed_at.unwrap_or_else(Utc::now));
+    } else {
+        assignment.recruiter_completed_at =
+            Some(assignment.recruiter_completed_at.unwrap_or_else(Utc::now));
+    }
+
+    if assignment.worker_completed_at.is_some() && assignment.recruiter_completed_at.is_some() {
+        assignment.status = "COMPLETED".to_owned();
+        assignment.completed_at = Some(assignment.completed_at.unwrap_or_else(Utc::now));
+        sqlx::query(
+            "UPDATE assignments SET status = 'COMPLETED', worker_completed_at = $2, \
+             recruiter_completed_at = $3, completed_at = $4 WHERE id = $1",
+        )
+        .bind(&assignment.id)
+        .bind(assignment.worker_completed_at)
+        .bind(assignment.recruiter_completed_at)
+        .bind(assignment.completed_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        sqlx::query(
+            "UPDATE jobs SET status = 'COMPLETED', closed_at = COALESCE(closed_at, NOW()), \
+             updated_at = NOW() WHERE id = $1 AND status IN ('FILLED', 'IN_PROGRESS')",
+        )
+        .bind(&assignment.job_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    } else {
+        sqlx::query(
+            "UPDATE assignments SET worker_completed_at = $2, recruiter_completed_at = $3 \
+             WHERE id = $1",
+        )
+        .bind(&assignment.id)
+        .bind(assignment.worker_completed_at)
+        .bind(assignment.recruiter_completed_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    }
+
+    tx.commit().await.map_err(database_error)?;
+    let is_worker = assignment.worker_id == user.id;
+    Ok(Json(AssignmentCompletionResponse {
+        assignment_id: assignment.id,
+        status: assignment.status,
+        my_completed_at: if is_worker {
+            assignment.worker_completed_at
+        } else {
+            assignment.recruiter_completed_at
+        },
+        other_completed_at: if is_worker {
+            assignment.recruiter_completed_at
+        } else {
+            assignment.worker_completed_at
+        },
+        completed_at: assignment.completed_at,
+    }))
+}
+
+pub async fn submit_assignment_rating(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(assignment_id): Path<String>,
+    ApiJson(request): ApiJson<SubmitAssignmentRatingRequest>,
+) -> Result<Json<UserRatingSummary>, ApiError> {
+    request.validate()?;
+
+    let user = auth::required_user(&headers, &state)?;
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+    let assignment = sqlx::query_as::<_, RatingAssignmentRow>(
+        "SELECT worker_id, recruiter_id, status, has_been_reported FROM assignments \
+         WHERE id = $1 AND (worker_id = $2 OR recruiter_id = $2) FOR UPDATE",
+    )
+    .bind(&assignment_id)
+    .bind(&user.id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(ApiError::not_found)?;
+
+    if assignment.status != "COMPLETED" {
+        return Err(ApiError::conflict(
+            "Both participants must confirm completion before rating this work.",
+        ));
+    }
+    if assignment.has_been_reported {
+        return Err(ApiError::conflict(
+            "Assignments handled through a report cannot be rated.",
+        ));
+    }
+    let ratee_id = if assignment.worker_id == user.id {
+        assignment.recruiter_id
+    } else {
+        assignment.worker_id
+    };
+
+    sqlx::query(
+        "INSERT INTO assignment_ratings (id, assignment_id, rater_id, ratee_id, rating) \
+         VALUES ($1, $2, $3, $4, $5) \
+         ON CONFLICT (assignment_id, rater_id) DO UPDATE \
+         SET rating = EXCLUDED.rating, updated_at = NOW()",
+    )
+    .bind(new_id("rating"))
+    .bind(&assignment_id)
+    .bind(&user.id)
+    .bind(&ratee_id)
+    .bind(request.rating)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    let (average, count) = sqlx::query_as::<_, (f64, i64)>(
+        "SELECT COALESCE(AVG(rating)::DOUBLE PRECISION, 0.0), COUNT(*) \
+         FROM assignment_ratings WHERE ratee_id = $1",
+    )
+    .bind(&ratee_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    tx.commit().await.map_err(database_error)?;
+
+    Ok(Json(UserRatingSummary {
+        user_id: ratee_id,
+        average,
+        count,
+    }))
+}
+
+pub async fn user_rating(
+    State(state): State<AppState>,
+    Path(user_id): Path<String>,
+) -> Result<Json<UserRatingSummary>, ApiError> {
+    let (average, count) = sqlx::query_as::<_, (f64, i64)>(
+        "SELECT COALESCE(AVG(rating)::DOUBLE PRECISION, 0.0), COUNT(*) \
+         FROM assignment_ratings WHERE ratee_id = $1",
+    )
+    .bind(&user_id)
+    .fetch_one(&state.pool)
+    .await
+    .map_err(database_error)?;
+
+    Ok(Json(UserRatingSummary {
+        user_id,
+        average,
+        count,
     }))
 }
 
@@ -833,9 +1446,20 @@ pub async fn payment_succeeded(
         .execute(&mut *tx)
         .await
         .map_err(database_error)?;
+    let chat_expires_at =
+        calculate_chat_expires_at(confirmed_at.clone(), job.duration_value, &job.duration_unit)?;
+    let chat_id = crate::chat_client::create_chat(
+        &state.chat_client,
+        &state.config,
+        &selection.job_id,
+        &selection.recruiter_id,
+        &selection.worker_id,
+        chat_expires_at.clone(),
+    )
+    .await?;
     sqlx::query(
-        "INSERT INTO assignments (id, selection_id, job_id, worker_id, recruiter_id, status, confirmed_at) \
-         VALUES ($1, $2, $3, $4, $5, 'CONFIRMED', $6)",
+        "INSERT INTO assignments (id, selection_id, job_id, worker_id, recruiter_id, status, confirmed_at, chat_id) \
+         VALUES ($1, $2, $3, $4, $5, 'CONFIRMED', $6, $7)",
     )
     .bind(&assignment_id)
     .bind(&selection.id)
@@ -843,6 +1467,7 @@ pub async fn payment_succeeded(
     .bind(&selection.worker_id)
     .bind(&selection.recruiter_id)
     .bind(confirmed_at)
+    .bind(&chat_id)
     .execute(&mut *tx)
     .await
     .map_err(database_error)?;
@@ -852,6 +1477,8 @@ pub async fn payment_succeeded(
         "job_id": selection.job_id,
         "recruiter_id": selection.recruiter_id,
         "worker_id": selection.worker_id,
+        "chat_id": chat_id,
+        "chat_expires_at": chat_expires_at,
         "job_expires_at": job.expires_at
     });
     sqlx::query(
@@ -869,6 +1496,235 @@ pub async fn payment_succeeded(
         assignment_id,
         assignment_status: "CONFIRMED".to_owned(),
     }))
+}
+
+pub async fn payment_selection(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(selection_id): Path<String>,
+) -> Result<Json<SelectionResponse>, ApiError> {
+    auth::verify_payment_service(&headers, &state)?;
+    let selection = sqlx::query_as::<_, SelectionRow>(
+        "SELECT id, job_id, request_id, worker_id, recruiter_id, status, amount, currency, \
+         payment_expires_at FROM selections WHERE id = $1",
+    )
+    .bind(selection_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(ApiError::not_found)?;
+
+    Ok(Json(SelectionResponse {
+        selection: Selection::from(selection),
+    }))
+}
+
+pub async fn assignment_report_context(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(assignment_id): Path<String>,
+) -> Result<Json<AssignmentReportContextResponse>, ApiError> {
+    auth::verify_chat_service(&headers, &state)?;
+    let row = sqlx::query_as::<_, AssignmentReportContextRow>(
+        "SELECT a.id AS assignment_id, a.selection_id, a.job_id, a.worker_id, \
+         a.recruiter_id, a.status AS assignment_status, a.submission_status, \
+         a.submitted_at, a.confirmed_at, a.chat_id, a.submission_summary, \
+         a.proof_photo_url, j.duration_value, j.duration_unit \
+         FROM assignments a JOIN jobs j ON j.id = a.job_id WHERE a.id = $1",
+    )
+    .bind(assignment_id)
+    .fetch_optional(&state.pool)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(ApiError::not_found)?;
+    let chat_id = row.chat_id.ok_or_else(ApiError::internal)?;
+    let chat_expires_at =
+        calculate_chat_expires_at(row.confirmed_at, row.duration_value, &row.duration_unit)?;
+
+    Ok(Json(AssignmentReportContextResponse {
+        assignment_id: row.assignment_id,
+        selection_id: row.selection_id,
+        job_id: row.job_id,
+        worker_id: row.worker_id,
+        recruiter_id: row.recruiter_id,
+        assignment_status: row.assignment_status,
+        submission_status: row.submission_status,
+        submitted_at: row.submitted_at,
+        confirmed_at: row.confirmed_at,
+        chat_id,
+        chat_expires_at,
+        submission_summary: row.submission_summary,
+        proof_photo_url: row.proof_photo_url,
+    }))
+}
+
+pub async fn open_assignment_report(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<OpenAssignmentReportRequest>,
+) -> Result<Json<AssignmentReportUpdateResponse>, ApiError> {
+    auth::verify_chat_service(&headers, &state)?;
+    if request.assignment_id.trim().is_empty() || request.report_id.trim().is_empty() {
+        return Err(ApiError::bad_request(
+            "Assignment and report IDs are required.",
+        ));
+    }
+
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+    let assignment = sqlx::query_as::<_, AssignmentReportLockRow>(
+        "SELECT status, active_report_id, last_report_id, report_outcome \
+         FROM assignments WHERE id = $1 FOR UPDATE",
+    )
+    .bind(&request.assignment_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(ApiError::not_found)?;
+
+    if assignment.active_report_id.as_deref() == Some(request.report_id.as_str()) {
+        tx.commit().await.map_err(database_error)?;
+        return Ok(Json(AssignmentReportUpdateResponse {
+            assignment_id: request.assignment_id,
+            report_id: Some(request.report_id),
+            assignment_status: assignment.status,
+            report_outcome: None,
+        }));
+    }
+    if assignment.active_report_id.is_some()
+        || !matches!(assignment.status.as_str(), "CONFIRMED" | "IN_PROGRESS")
+    {
+        return Err(ApiError::conflict(
+            "This assignment cannot accept another active report.",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE assignments SET active_report_id = $2, has_been_reported = TRUE \
+         WHERE id = $1",
+    )
+    .bind(&request.assignment_id)
+    .bind(&request.report_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    tx.commit().await.map_err(database_error)?;
+
+    Ok(Json(AssignmentReportUpdateResponse {
+        assignment_id: request.assignment_id,
+        report_id: Some(request.report_id),
+        assignment_status: assignment.status,
+        report_outcome: None,
+    }))
+}
+
+pub async fn resolve_assignment_report(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ApiJson(request): ApiJson<ResolveAssignmentReportRequest>,
+) -> Result<Json<AssignmentReportUpdateResponse>, ApiError> {
+    auth::verify_chat_service(&headers, &state)?;
+    let expected_outcome = request.outcome.as_db_value();
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+    let assignment = sqlx::query_as::<_, AssignmentReportLockRow>(
+        "SELECT status, active_report_id, last_report_id, report_outcome \
+         FROM assignments WHERE id = $1 FOR UPDATE",
+    )
+    .bind(&request.assignment_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?
+    .ok_or_else(ApiError::not_found)?;
+
+    if assignment.last_report_id.as_deref() == Some(request.report_id.as_str())
+        && assignment.report_outcome.as_deref() == Some(expected_outcome)
+    {
+        tx.commit().await.map_err(database_error)?;
+        return Ok(Json(AssignmentReportUpdateResponse {
+            assignment_id: request.assignment_id,
+            report_id: Some(request.report_id),
+            assignment_status: assignment.status,
+            report_outcome: Some(request.outcome),
+        }));
+    }
+    if assignment.active_report_id.as_deref() != Some(request.report_id.as_str()) {
+        return Err(ApiError::conflict(
+            "This report is not the active report for the assignment.",
+        ));
+    }
+
+    let assignment_status = if request.outcome == ReportSettlementOutcome::NoWorkerPay {
+        "CANCELLED"
+    } else {
+        "COMPLETED"
+    };
+    if assignment_status == "COMPLETED" {
+        sqlx::query(
+            "UPDATE assignments SET status = 'COMPLETED', active_report_id = NULL, \
+             last_report_id = $2, report_outcome = $3, report_resolved_at = NOW(), \
+             worker_completed_at = NOW(), recruiter_completed_at = NOW(), completed_at = NOW() \
+             WHERE id = $1",
+        )
+        .bind(&request.assignment_id)
+        .bind(&request.report_id)
+        .bind(expected_outcome)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    } else {
+        sqlx::query(
+            "UPDATE assignments SET status = 'CANCELLED', active_report_id = NULL, \
+             last_report_id = $2, report_outcome = $3, report_resolved_at = NOW() \
+             WHERE id = $1",
+        )
+        .bind(&request.assignment_id)
+        .bind(&request.report_id)
+        .bind(expected_outcome)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    }
+    sqlx::query(
+        "UPDATE jobs SET status = $2, closed_at = COALESCE(closed_at, NOW()), updated_at = NOW() \
+         WHERE id = (SELECT job_id FROM assignments WHERE id = $1) \
+           AND status IN ('FILLED', 'IN_PROGRESS')",
+    )
+    .bind(&request.assignment_id)
+    .bind(assignment_status)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    tx.commit().await.map_err(database_error)?;
+
+    Ok(Json(AssignmentReportUpdateResponse {
+        assignment_id: request.assignment_id,
+        report_id: Some(request.report_id),
+        assignment_status: assignment_status.to_owned(),
+        report_outcome: Some(request.outcome),
+    }))
+}
+
+fn calculate_chat_expires_at(
+    accepted_at: DateTime<Utc>,
+    duration_value: f64,
+    duration_unit: &str,
+) -> Result<DateTime<Utc>, ApiError> {
+    let work_hours = match duration_unit {
+        "HOUR" => duration_value,
+        "DAY" => duration_value * 24.0,
+        _ => return Err(ApiError::internal()),
+    };
+    let validity_milliseconds = ((work_hours + 3.0) * 3_600_000.0).ceil();
+    if !work_hours.is_finite()
+        || work_hours <= 0.0
+        || !validity_milliseconds.is_finite()
+        || validity_milliseconds > i64::MAX as f64
+    {
+        return Err(ApiError::internal());
+    }
+
+    accepted_at
+        .checked_add_signed(Duration::milliseconds(validity_milliseconds as i64))
+        .ok_or_else(ApiError::internal)
 }
 
 async fn find_job(pool: &PgPool, job_id: &str) -> Result<JobRow, ApiError> {
@@ -1023,9 +1879,45 @@ impl From<CreatedRequest> for JobRequest {
 }
 
 #[derive(FromRow)]
+struct ApplicationRow {
+    request_id: String,
+    job_id: String,
+    title: String,
+    status: String,
+    message: String,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    recruiter_id: String,
+    recruiter_display_name: String,
+    pay_amount: i64,
+    currency: String,
+}
+
+impl From<ApplicationRow> for ApplicationItem {
+    fn from(row: ApplicationRow) -> Self {
+        Self {
+            request_id: row.request_id,
+            job_id: row.job_id,
+            title: row.title,
+            status: row.status,
+            message: row.message,
+            applied_at: row.created_at,
+            updated_at: row.updated_at,
+            recruiter: RecruiterSummary {
+                id: row.recruiter_id,
+                display_name: row.recruiter_display_name,
+            },
+            pay_amount: row.pay_amount,
+            currency: row.currency,
+        }
+    }
+}
+
+#[derive(FromRow)]
 struct WorkingRow {
     assignment_id: String,
     created_at: DateTime<Utc>,
+    confirmed_at: DateTime<Utc>,
     job_id: String,
     title: String,
     recruiter_id: String,
@@ -1036,6 +1928,11 @@ struct WorkingRow {
     duration_value: f64,
     duration_unit: String,
     expires_at: DateTime<Utc>,
+    chat_id: Option<String>,
+    active_report_id: Option<String>,
+    submission_status: String,
+    review_feedback: Option<String>,
+    submitted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(FromRow)]
@@ -1054,6 +1951,8 @@ struct RecruitingRow {
 struct HistoryRow {
     assignment_id: String,
     created_at: DateTime<Utc>,
+    start_time: DateTime<Utc>,
+    uid: String,
     job_id: String,
     title: String,
     role: String,
@@ -1067,10 +1966,13 @@ impl From<HistoryRow> for JobHistoryItem {
     fn from(row: HistoryRow) -> Self {
         Self {
             assignment_id: row.assignment_id,
+            uid: row.uid,
             job_id: row.job_id,
             title: row.title,
             role: row.role,
             status: row.status,
+            start_time: row.start_time,
+            end_time: row.completed_at,
             completed_at: row.completed_at,
             pay_amount: row.pay_amount,
             currency: row.currency,
@@ -1098,6 +2000,73 @@ struct AssignmentDetailRow {
 }
 
 #[derive(FromRow)]
+struct CompletionAssignmentRow {
+    id: String,
+    job_id: String,
+    worker_id: String,
+    status: String,
+    worker_completed_at: Option<DateTime<Utc>>,
+    recruiter_completed_at: Option<DateTime<Utc>>,
+    completed_at: Option<DateTime<Utc>>,
+    submission_status: String,
+    active_report_id: Option<String>,
+}
+
+#[derive(FromRow)]
+struct SubmissionAssignmentRow {
+    id: String,
+    status: String,
+    submission_status: String,
+    confirmed_at: DateTime<Utc>,
+    active_report_id: Option<String>,
+    duration_value: f64,
+    duration_unit: String,
+}
+
+#[derive(FromRow)]
+struct ReviewAssignmentRow {
+    id: String,
+    job_id: String,
+    status: String,
+    submission_status: String,
+    active_report_id: Option<String>,
+}
+
+#[derive(FromRow)]
+struct RatingAssignmentRow {
+    worker_id: String,
+    recruiter_id: String,
+    status: String,
+    has_been_reported: bool,
+}
+
+#[derive(FromRow)]
+struct AssignmentReportContextRow {
+    assignment_id: String,
+    selection_id: String,
+    job_id: String,
+    worker_id: String,
+    recruiter_id: String,
+    assignment_status: String,
+    submission_status: String,
+    submitted_at: Option<DateTime<Utc>>,
+    confirmed_at: DateTime<Utc>,
+    chat_id: Option<String>,
+    submission_summary: Option<String>,
+    proof_photo_url: Option<String>,
+    duration_value: f64,
+    duration_unit: String,
+}
+
+#[derive(FromRow)]
+struct AssignmentReportLockRow {
+    status: String,
+    active_report_id: Option<String>,
+    last_report_id: Option<String>,
+    report_outcome: Option<String>,
+}
+
+#[derive(FromRow)]
 struct LockedSelection {
     id: String,
     job_id: String,
@@ -1112,8 +2081,32 @@ struct LockedSelection {
 
 #[cfg(test)]
 mod tests {
-    use super::{format_cursor, parse_cursor};
-    use chrono::{DateTime, Utc};
+    use super::{calculate_chat_expires_at, format_cursor, parse_cursor};
+    use chrono::{DateTime, Duration, Utc};
+
+    #[test]
+    fn chat_expiry_adds_three_hours_after_work_duration() {
+        let accepted_at = DateTime::parse_from_rfc3339("2026-12-19T10:00:00Z")
+            .expect("timestamp is valid")
+            .with_timezone(&Utc);
+
+        assert_eq!(
+            calculate_chat_expires_at(accepted_at.clone(), 2.0, "HOUR")
+                .expect("hour duration is valid"),
+            accepted_at + Duration::hours(5)
+        );
+        assert_eq!(
+            calculate_chat_expires_at(accepted_at.clone(), 1.5, "DAY")
+                .expect("day duration is valid"),
+            accepted_at + Duration::hours(39)
+        );
+    }
+
+    #[test]
+    fn chat_expiry_rejects_invalid_duration_values() {
+        let accepted_at = Utc::now();
+        assert!(calculate_chat_expires_at(accepted_at, f64::NAN, "HOUR").is_err());
+    }
 
     #[test]
     fn pagination_cursor_round_trips_timestamp_and_id() {
