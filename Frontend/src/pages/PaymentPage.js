@@ -6,8 +6,14 @@ import FullPageHeader from '../components/FullPageHeader';
 import Icon from '../components/Icon';
 import StatusBadge from '../components/StatusBadge';
 import { getPayment } from '../api/paymentService';
+import { apiBaseUrl } from '../api/apiHost';
 import { jobRequestsByJob } from '../data/mockData';
 import { formatPay } from '../utils/formatters';
+
+function getNetworkCheckoutUrl(checkoutUrl) {
+  const url = new URL(checkoutUrl);
+  return new URL(`${url.pathname}${url.search}${url.hash}`, apiBaseUrl).toString();
+}
 
 export default function PaymentPage() {
   const { paymentId } = useParams();
@@ -27,6 +33,9 @@ export default function PaymentPage() {
   const currency = payment?.currency || selection?.currency || job?.currency || 'INR';
   const status = payment?.status || selection?.status || 'PENDING';
   const isPending = status === 'PENDING';
+  const checkoutUrl = payment?.checkout_url
+    ? getNetworkCheckoutUrl(payment.checkout_url)
+    : null;
   const statusTone = status === 'SUCCEEDED' ? 'green' : isPending ? 'yellow' : 'muted';
   const backTo = job ? `/account/active/recruiting/${job.id}` : '/account';
 
@@ -104,12 +113,12 @@ export default function PaymentPage() {
             <strong>{amount == null ? '—' : formatPay(amount, currency)}</strong>
           </div>
 
-          {isPending && payment?.checkout_url && (
+          {isPending && checkoutUrl && (
             <div className="payment-qr-container">
-              <QRCodeSVG value={payment.checkout_url} size={196} level="M" includeMargin />
+              <QRCodeSVG value={checkoutUrl} size={196} level="M" includeMargin />
               <strong>Scan to open demo checkout</strong>
               <p>This simulates payment only. No real money is charged.</p>
-              <a className="button button--primary payment-open-checkout" href={payment.checkout_url} target="_blank" rel="noreferrer">
+              <a className="button button--primary payment-open-checkout" href={checkoutUrl} target="_blank" rel="noreferrer">
                 Open checkout on this device <span aria-hidden="true">→</span>
               </a>
             </div>

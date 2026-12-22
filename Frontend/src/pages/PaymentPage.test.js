@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import PaymentPage from './PaymentPage';
 import { getPayment } from '../api/paymentService';
+import { apiBaseUrl } from '../api/apiHost';
 
 jest.mock('../api/paymentService', () => ({
   getPayment: jest.fn(),
@@ -33,7 +34,7 @@ describe('PaymentPage', () => {
     expect(await screen.findByText('Scan to open demo checkout')).toBeInTheDocument();
     expect(document.querySelector('svg')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /open checkout on this device/i }))
-      .toHaveAttribute('href', 'http://127.0.0.1:8083/checkout/pay_123');
+      .toHaveAttribute('href', `${apiBaseUrl}/checkout/pay_123`);
   });
 
   it('polls until the demo payment is confirmed', async () => {
