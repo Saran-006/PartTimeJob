@@ -34,7 +34,7 @@ pub struct ApiQuery<T>(pub T);
 impl<S, T> FromRequestParts<S> for ApiQuery<T>
 where
     S: Send + Sync,
-    T: DeserializeOwned, 
+    T: DeserializeOwned,
 {
     type Rejection = ApiError;
 
