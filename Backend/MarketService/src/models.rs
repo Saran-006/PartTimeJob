@@ -330,7 +330,7 @@ pub struct PaymentSucceededEvent {
 }
 
 #[derive(Serialize)]
-pub struct    JobListResponse {
+pub struct JobListResponse {
     pub items: Vec<JobSummary>,
     pub next_cursor: Option<String>,
     pub has_more: bool,
@@ -485,6 +485,11 @@ pub struct SelectionResponse {
     pub selection: Selection,
 }
 
+#[derive(Serialize)]
+pub struct PendingSelectionResponse {
+    pub selection: Option<Selection>,
+}
+
 #[derive(Serialize, Clone)]
 pub struct Selection {
     pub id: String,
@@ -507,14 +512,21 @@ pub struct ActiveJobsResponse<T> {
 
 #[derive(Serialize)]
 pub struct WorkingJobSummary {
+    pub assignment_id: String,
     pub job_id: String,
+    pub chat_id: Option<String>,
+    pub active_report_id: Option<String>,
     pub title: String,
     pub recruiter: RecruiterSummary,
     pub status: String,
     pub pay_amount: i64,
     pub currency: String,
     pub duration: Duration,
+    pub start_time: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
+    pub submission_status: String,
+    pub review_feedback: Option<String>,
+    pub submitted_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Serialize)]
@@ -537,13 +549,42 @@ pub struct JobHistoryResponse {
 #[derive(Serialize)]
 pub struct JobHistoryItem {
     pub assignment_id: String,
+    pub uid: String,
     pub job_id: String,
     pub title: String,
     pub role: String,
     pub status: String,
+    pub start_time: DateTime<Utc>,
+    pub end_time: Option<DateTime<Utc>>,
     pub completed_at: Option<DateTime<Utc>>,
     pub pay_amount: i64,
     pub currency: String,
+}
+
+#[derive(Serialize)]
+pub struct ApplicationsResponse {
+    pub items: Vec<ApplicationItem>,
+    pub next_cursor: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct ApplicationItem {
+    pub request_id: String,
+    pub job_id: String,
+    pub title: String,
+    pub status: String,
+    pub message: String,
+    pub applied_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+    pub recruiter: RecruiterSummary,
+    pub pay_amount: i64,
+    pub currency: String,
+}
+
+#[derive(Serialize)]
+pub struct WithdrawApplicationResponse {
+    pub request_id: String,
+    pub status: String,
 }
 
 #[derive(Serialize)]
@@ -562,6 +603,196 @@ pub struct AssignmentDetail {
     pub chat_id: Option<String>,
     pub job: AssignmentJobSummary,
     pub other_participant: WorkerProfile,
+}
+
+#[derive(Serialize)]
+pub struct MyAssignmentsResponse {
+    pub items: Vec<MyAssignment>,
+}
+
+#[derive(Serialize, FromRow)]
+pub struct MyAssignment {
+    pub assignment_id: String,
+    pub job_id: String,
+    pub title: String,
+    pub status: String,
+    pub other_user_id: String,
+    pub other_display_name: String,
+    pub my_completed_at: Option<DateTime<Utc>>,
+    pub other_completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<DateTime<Utc>>,
+    pub my_rating: Option<i16>,
+    pub submission_status: String,
+    pub review_feedback: Option<String>,
+    pub submitted_at: Option<DateTime<Utc>>,
+    pub participant_role: String,
+    pub chat_id: Option<String>,
+    pub chat_expires_at: DateTime<Utc>,
+    pub active_report_id: Option<String>,
+    pub has_been_reported: bool,
+}
+
+#[derive(Serialize)]
+pub struct AssignmentCompletionResponse {
+    pub assignment_id: String,
+    pub status: String,
+    pub my_completed_at: Option<DateTime<Utc>>,
+    pub other_completed_at: Option<DateTime<Utc>>,
+    pub completed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+pub struct SubmitWorkSubmissionRequest {
+    pub summary: String,
+    pub message: Option<String>,
+    pub proof_photo_url: String,
+}
+
+#[derive(Serialize)]
+pub struct WorkSubmissionResponse {
+    pub assignment_id: String,
+    pub submission_status: String,
+    pub submitted_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+pub struct ReviewWorkSubmissionRequest {
+    pub decision: WorkSubmissionDecision,
+    pub feedback: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum WorkSubmissionDecision {
+    Approve,
+    RequestChanges,
+}
+
+impl ReviewWorkSubmissionRequest {
+    pub fn validate(&self) -> Result<(), ApiError> {
+        let feedback = self.feedback.as_deref().unwrap_or_default().trim();
+        if feedback.chars().count() > 2000 {
+            return Err(ApiError::bad_request(
+                "Review feedback must be 2,000 characters or fewer.",
+            ));
+        }
+        if self.decision == WorkSubmissionDecision::RequestChanges && feedback.is_empty() {
+            return Err(ApiError::bad_request(
+                "Add feedback when requesting changes.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize, FromRow)]
+pub struct WorkSubmission {
+    pub assignment_id: String,
+    pub job_id: String,
+    pub job_title: String,
+    pub worker_id: String,
+    pub worker_display_name: String,
+    pub assignment_status: String,
+    pub submission_status: String,
+    pub submission_summary: Option<String>,
+    pub submission_message: Option<String>,
+    pub proof_photo_url: Option<String>,
+    pub submitted_at: Option<DateTime<Utc>>,
+    pub review_feedback: Option<String>,
+    pub reviewed_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Serialize)]
+pub struct WorkSubmissionsResponse {
+    pub items: Vec<WorkSubmission>,
+}
+
+#[derive(Serialize)]
+pub struct WorkSubmissionReviewResponse {
+    pub assignment_id: String,
+    pub assignment_status: String,
+    pub submission_status: String,
+    pub review_feedback: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ReportSettlementOutcome {
+    FullWorkerPay,
+    HalfWorkerPay,
+    NoWorkerPay,
+}
+
+impl ReportSettlementOutcome {
+    pub fn as_db_value(self) -> &'static str {
+        match self {
+            Self::FullWorkerPay => "FULL_WORKER_PAY",
+            Self::HalfWorkerPay => "HALF_WORKER_PAY",
+            Self::NoWorkerPay => "NO_WORKER_PAY",
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct OpenAssignmentReportRequest {
+    pub assignment_id: String,
+    pub report_id: String,
+}
+
+#[derive(Deserialize)]
+pub struct ResolveAssignmentReportRequest {
+    pub assignment_id: String,
+    pub report_id: String,
+    pub outcome: ReportSettlementOutcome,
+}
+
+#[derive(Serialize)]
+pub struct AssignmentReportContextResponse {
+    pub assignment_id: String,
+    pub selection_id: String,
+    pub job_id: String,
+    pub worker_id: String,
+    pub recruiter_id: String,
+    pub assignment_status: String,
+    pub submission_status: String,
+    pub submitted_at: Option<DateTime<Utc>>,
+    pub confirmed_at: DateTime<Utc>,
+    pub chat_id: String,
+    pub chat_expires_at: DateTime<Utc>,
+    pub submission_summary: Option<String>,
+    pub proof_photo_url: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct AssignmentReportUpdateResponse {
+    pub assignment_id: String,
+    pub report_id: Option<String>,
+    pub assignment_status: String,
+    pub report_outcome: Option<ReportSettlementOutcome>,
+}
+
+#[derive(Deserialize)]
+pub struct SubmitAssignmentRatingRequest {
+    pub rating: i16,
+}
+
+impl SubmitAssignmentRatingRequest {
+    pub fn validate(&self) -> Result<(), ApiError> {
+        if (1..=5).contains(&self.rating) {
+            Ok(())
+        } else {
+            Err(ApiError::bad_request(
+                "Rating must be between 1 and 5 stars.",
+            ))
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct UserRatingSummary {
+    pub user_id: String,
+    pub average: f64,
+    pub count: i64,
 }
 
 #[derive(Serialize)]
@@ -732,7 +963,10 @@ mod tests {
     use chrono::{Duration as ChronoDuration, Utc};
     use serde_json::json;
 
-    use super::{CreateJobRequest, Duration, DurationUnit, WorkMode};
+    use super::{
+        CreateJobRequest, Duration, DurationUnit, ReviewWorkSubmissionRequest,
+        SubmitAssignmentRatingRequest, WorkMode, WorkSubmissionDecision,
+    };
 
     fn valid_job() -> CreateJobRequest {
         let now = Utc::now();
@@ -798,5 +1032,30 @@ mod tests {
         request.expires_at = request.request_deadline;
 
         assert!(request.validate().is_err());
+    }
+
+    #[test]
+    fn ratings_accept_only_one_to_five_stars() {
+        for rating in 1..=5 {
+            assert!(SubmitAssignmentRatingRequest { rating }.validate().is_ok());
+        }
+        for rating in [0, 6] {
+            assert!(SubmitAssignmentRatingRequest { rating }.validate().is_err());
+        }
+    }
+
+    #[test]
+    fn requesting_changes_requires_feedback() {
+        let request = ReviewWorkSubmissionRequest {
+            decision: WorkSubmissionDecision::RequestChanges,
+            feedback: None,
+        };
+        assert!(request.validate().is_err());
+
+        let request = ReviewWorkSubmissionRequest {
+            decision: WorkSubmissionDecision::RequestChanges,
+            feedback: Some("Please add the requested details.".to_owned()),
+        };
+        assert!(request.validate().is_ok());
     }
 }
