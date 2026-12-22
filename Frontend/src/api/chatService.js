@@ -1,9 +1,9 @@
 import SockJS from 'sockjs-client';
 import { Client } from '@stomp/stompjs';
 import { getAccessToken } from './authService';
+import { apiBaseUrl } from './apiHost';
 
-const CHAT_URL =
-  process.env.REACT_APP_CHAT_SERVICE_URL || 'http://127.0.0.1:8084';
+const CHAT_URL = apiBaseUrl;
 
 async function request(path, { method = 'GET', body } = {}) {
   const token = getAccessToken();

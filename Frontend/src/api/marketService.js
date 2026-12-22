@@ -1,7 +1,7 @@
 import { getAccessToken } from './authService';
+import { apiBaseUrl } from './apiHost';
 
-const BASE_URL =
-  process.env.REACT_APP_MARKET_SERVICE_URL || 'http://127.0.0.1:8082';
+const BASE_URL = apiBaseUrl;
 
 export const demoProfile = {
   id: 'user-asha',

@@ -1,7 +1,7 @@
 import { getAccessToken } from './authService';
+import { apiBaseUrl } from './apiHost';
 
-const BASE_URL =
-  process.env.REACT_APP_PAYMENT_SERVICE_URL || 'http://127.0.0.1:8083';
+const BASE_URL = apiBaseUrl;
 
 async function request(path, { method = 'GET', body } = {}) {
   const token = getAccessToken();
