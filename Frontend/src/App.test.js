@@ -1,16 +1,98 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import * as authService from './api/authService';
+import * as chatService from './api/chatService';
+import * as marketService from './api/marketService';
+import * as paymentService from './api/paymentService';
+import {
+  activeJobsByRole,
+  currentUserResponse,
+  initialJobDetailResponses,
+  initialJobSearchResponse,
+  jobRequestsByJob,
+} from './data/mockData';
 import App from './App';
 
 beforeEach(() => {
+  localStorage.removeItem('parttimejobs_session');
   window.history.replaceState({}, '', '/');
+
+  jest.spyOn(authService, 'getCurrentUser').mockResolvedValue({
+    data: currentUserResponse,
+  });
+  jest.spyOn(authService, 'getUsersByIds').mockResolvedValue({ data: { users: [] } });
+  jest.spyOn(chatService, 'listChats').mockResolvedValue({ items: [] });
+  jest.spyOn(marketService, 'listJobs').mockResolvedValue(initialJobSearchResponse);
+  jest.spyOn(marketService, 'getJob').mockImplementation(async (jobId) => (
+    initialJobDetailResponses.find((response) => response.job.id === jobId)
+  ));
+  jest.spyOn(marketService, 'getActiveJobs').mockImplementation(async (role) => (
+    activeJobsByRole[role]
+  ));
+  jest.spyOn(marketService, 'getJobHistory').mockResolvedValue({ items: [], next_cursor: null });
+  jest.spyOn(marketService, 'getMyApplications').mockResolvedValue({ items: [] });
+  jest.spyOn(marketService, 'getMyAssignments').mockResolvedValue({ items: [] });
+  jest.spyOn(marketService, 'getMyWorkSubmissions').mockResolvedValue({ items: [] });
+  jest.spyOn(marketService, 'getPublicUserRating').mockResolvedValue({ average: 0, count: 0 });
+  jest.spyOn(marketService, 'listJobRequests').mockImplementation(async (jobId) => (
+    jobRequestsByJob[jobId] || { items: [] }
+  ));
+  jest.spyOn(marketService, 'getPendingSelection').mockResolvedValue({ selection: null });
+  jest.spyOn(marketService, 'selectWorker').mockResolvedValue({
+    selection: {
+      id: 'selection-demo',
+      job_id: 'job-505',
+      request_id: 'req-901',
+      amount: 100000,
+      currency: 'INR',
+      status: 'PENDING_PAYMENT',
+    },
+  });
+  jest.spyOn(paymentService, 'createPayment').mockResolvedValue({
+    id: 'pay_demo',
+    selection_id: 'selection-demo',
+    status: 'PENDING',
+    amount: 100000,
+    currency: 'INR',
+  });
+});
+
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
+function authenticate() {
+  localStorage.setItem('parttimejobs_session', JSON.stringify({
+    access_token: 'test-access-token',
+    expires_at: Date.now() + 60 * 60 * 1000,
+    user: currentUserResponse.user,
+  }));
+}
+
+test('does not show sample jobs while MarketService is unavailable', async () => {
+  let rejectListJobs;
+  jest.spyOn(marketService, 'listJobs').mockImplementation(() => new Promise((_, reject) => {
+    rejectListJobs = reject;
+  }));
+
+  render(<App />);
+
+  expect(screen.queryByText('Help us refresh our café menu')).not.toBeInTheDocument();
+
+  await act(async () => {
+    rejectListJobs(new Error('Network unavailable'));
+  });
+
+  expect(await screen.findByText(/Could not load MarketService: Network unavailable/))
+    .toBeInTheDocument();
+  expect(screen.getByText('Nothing here right now')).toBeInTheDocument();
 });
 
 test('shows open jobs and filters them by search text', async () => {
   render(<App />);
 
   expect(screen.getByRole('heading', { name: /find work that fits your life/i })).toBeInTheDocument();
-  expect(screen.getByText('Help us refresh our café menu')).toBeInTheDocument();
+  expect(await screen.findByText('Help us refresh our café menu')).toBeInTheDocument();
 
   userEvent.type(screen.getByLabelText('Search jobs, skills or keywords'), 'photography');
 
@@ -21,12 +103,14 @@ test('shows open jobs and filters them by search text', async () => {
 });
 
 test('navigates between the main pages and opens a job detail page', async () => {
+  authenticate();
   render(<App />);
 
   fireEvent.click(screen.getByRole('link', { name: 'Open account' }));
   expect(screen.getByRole('heading', { name: 'Your account' })).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('link', { name: /Back to jobs/i }));
+  expect(await screen.findByRole('link', { name: /Help us refresh our café menu/i })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('link', { name: /Help us refresh our café menu/i }));
   expect(screen.getByRole('heading', { name: 'Help us refresh our café menu' })).toBeInTheDocument();
 
@@ -36,6 +120,7 @@ test('navigates between the main pages and opens a job detail page', async () =>
 });
 
 test('validates required fields on the create-job page', () => {
+  authenticate();
   render(<App />);
 
   fireEvent.click(screen.getByRole('button', { name: 'Create a job' }));
@@ -45,7 +130,29 @@ test('validates required fields on the create-job page', () => {
   expect(screen.getByText('Choose a deadline in the future.')).toBeInTheDocument();
 });
 
-test('creates a demo job with INR paise converted for display', () => {
+test('creates a job with INR paise converted for display', async () => {
+  authenticate();
+  const createdDetail = {
+    job: {
+      ...initialJobDetailResponses[0].job,
+      id: 'job-created',
+      title: 'Design a small flyer',
+      description: 'Create a friendly launch flyer.',
+      requirements: 'Comfortable with simple layout and typography.',
+      duration: { value: 2, unit: 'HOUR' },
+      pay_amount: 1234,
+      recruiter: currentUserResponse.user,
+      viewer: { is_owner: true, allowed_actions: ['MANAGE_REQUESTS'] },
+    },
+  };
+  const createJob = jest.spyOn(marketService, 'createJob').mockResolvedValue({
+    job: { id: 'job-created' },
+  });
+  marketService.getJob.mockImplementation(async (jobId) => (
+    jobId === 'job-created'
+      ? createdDetail
+      : initialJobDetailResponses.find((response) => response.job.id === jobId)
+  ));
   const toLocalDateTime = (hoursFromNow) => {
     const date = new Date(Date.now() + hoursFromNow * 60 * 60 * 1000);
     return new Date(date.getTime() - date.getTimezoneOffset() * 60 * 1000)
@@ -65,8 +172,12 @@ test('creates a demo job with INR paise converted for display', () => {
   fireEvent.change(screen.getByLabelText('Job expiry'), { target: { value: toLocalDateTime(5) } });
   fireEvent.click(screen.getByRole('button', { name: /Preview job/i }));
 
-  expect(screen.getByRole('heading', { name: 'Design a small flyer' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Design a small flyer' })).toBeInTheDocument();
   expect(screen.getAllByText('₹12.34').length).toBeGreaterThan(0);
+  expect(createJob).toHaveBeenCalledWith(
+    expect.objectContaining({ pay_amount: 1234, currency: 'INR' }),
+    expect.any(Object),
+  );
 });
 
 test('requires a login before opening chats', () => {
@@ -76,15 +187,20 @@ test('requires a login before opening chats', () => {
   expect(screen.getByRole('heading', { name: 'Log in to your account' })).toBeInTheDocument();
 });
 
-test('keeps a selected applicant pending on the demo payment page', () => {
+test('keeps a selected applicant pending on the payment page', async () => {
+  authenticate();
   render(<App />);
 
   fireEvent.click(screen.getByRole('link', { name: 'Open account' }));
+  await screen.findByRole('link', { name: /Make a simple launch flyer/i });
   fireEvent.click(screen.getByRole('link', { name: /Make a simple launch flyer/i }));
+  fireEvent.click(await screen.findByRole('link', { name: /Make a simple launch flyer/i }));
+  await screen.findByRole('button', { name: 'Select worker' });
   fireEvent.click(screen.getAllByRole('button', { name: 'Select worker' })[0]);
-  expect(screen.getByText('Continue with Kabir Singh?')).toBeInTheDocument();
+  expect(await screen.findByText(/Continue with .*Singh\?/)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('button', { name: /Review payment/i }));
-  expect(screen.getByText('No payment QR yet')).toBeInTheDocument();
-  expect(screen.getByText(/worker is not accepted until the backend verifies payment/i)).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Review payment' })).toBeInTheDocument();
+  expect(screen.getAllByText('PENDING').length).toBeGreaterThan(0);
+  expect(screen.getByText('Selection · selection-demo')).toBeInTheDocument();
 });

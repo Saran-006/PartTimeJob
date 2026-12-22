@@ -2,10 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Route, Routes, Outlet, useLocation } from 'react-router-dom';
 import './App.css';
 import BottomNav from './components/BottomNav';
-import {
-  initialJobDetailResponses,
-  initialJobSearchResponse,
-} from './data/mockData';
 import AccountPage from './pages/AccountPage';
 import ApplicantsPage from './pages/ApplicantsPage';
 import ChatPage from './pages/ChatPage';
@@ -38,8 +34,8 @@ import { createChatSocket, listChats, markChatRead } from './api/chatService';
 
 function AppLayout() {
   const location = useLocation();
-  const [jobs, setJobs] = useState(initialJobSearchResponse.items);
-  const [jobDetails, setJobDetails] = useState(initialJobDetailResponses);
+  const [jobs, setJobs] = useState([]);
+  const [jobDetails, setJobDetails] = useState([]);
   const [profile, setProfile] = useState(() => {
     const session = getSession();
     if (!session?.user) return {
@@ -151,6 +147,8 @@ function AppLayout() {
         }
       } catch (error) {
         if (!cancelled) {
+          setJobs([]);
+          setJobDetails([]);
           setApiError(error.message);
         }
       }
