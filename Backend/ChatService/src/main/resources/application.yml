@@ -1,0 +1,38 @@
+server:
+  address: ${SERVER_ADDRESS:127.0.0.1}
+  port: ${SERVER_PORT:8084}
+
+spring:
+  config:
+    import: optional:file:.env[.properties]
+  application:
+    name: chat-service
+  datasource:
+    url: ${CHAT_DATABASE_URL:jdbc:postgresql://127.0.0.1:5005/market_db}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:psql123}
+  sql:
+    init:
+      mode: always
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        default_schema: chat_service
+
+app:
+  internal:
+    token: ${CHAT_INTERNAL_TOKEN:}
+  jwt:
+    secret: ${JWT_SECRET:local-jwt-secret-32-characters-minimum}
+  auth:
+    base-url: ${AUTH_SERVICE_URL:http://127.0.0.1:8081}
+  market:
+    base-url: ${MARKET_SERVICE_URL:http://127.0.0.1:8082}
+  payment:
+    base-url: ${PAYMENT_SERVICE_URL:http://127.0.0.1:8083}
+    internal-token: ${PAYMENT_SERVICE_TOKEN:}
+  reports:
+    admin-user-ids: ${REPORT_ADMIN_USER_IDS:}
