@@ -32,8 +32,6 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: Frontend/package-lock.json
-      - name: Make the API host module available to the tracked frontend tree
-        run: cp frontend/src/api/apiHost.js Frontend/src/api/apiHost.js
       - name: Install dependencies
         working-directory: Frontend
         run: npm ci
