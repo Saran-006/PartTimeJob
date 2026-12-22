@@ -1,0 +1,15 @@
+.git
+.github
+**/.env*
+**/node_modules
+**/target
+**/build
+**/dist
+**/coverage
+**/.idea
+**/.vscode
+**/__pycache__
+**/*.py[cod]
+**/bin
+**/obj
+**/*.log
