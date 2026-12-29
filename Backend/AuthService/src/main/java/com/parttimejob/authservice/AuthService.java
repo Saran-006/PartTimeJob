@@ -30,7 +30,7 @@ public class AuthService {
 
     public AuthService(
             UserRepository userRepository,
-            @Value("${app.jwt.secret}") String jwtSecret
+            @Value("${JWT_SECRET}") String jwtSecret
     ) {
         this.userRepository = userRepository;
         this.jwtKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));

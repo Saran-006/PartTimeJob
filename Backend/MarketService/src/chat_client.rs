@@ -1,25 +1,19 @@
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use tonic::{Request, transport::Channel};
 
-use crate::{config::Config, error::ApiError};
-
-#[derive(Serialize)]
-struct CreateChatRequest<'a> {
-    job_id: &'a str,
-    user_one_id: &'a str,
-    user_two_id: &'a str,
-    expires_at: DateTime<Utc>,
-}
-
-#[derive(Deserialize)]
-struct CreateChatResponse {
-    chat_id: String,
-}
+use crate::{
+    config::Config,
+    error::ApiError,
+    grpc::{
+        chat_service_client::ChatServiceClient,
+        CreateChatRequest,
+    },
+};
 
 pub async fn create_chat(
-    client: &reqwest::Client,
+    client: &ChatServiceClient<Channel>,
     config: &Config,
     job_id: &str,
     recruiter_id: &str,
@@ -32,38 +26,30 @@ pub async fn create_chat(
         ));
     }
 
-    let url = format!(
-        "{}/internal/chats",
-        config.chat_service_url.trim_end_matches('/')
+    let mut request = Request::new(CreateChatRequest {
+        job_id: job_id.to_owned(),
+        user_one_id: recruiter_id.to_owned(),
+        user_two_id: worker_id.to_owned(),
+        expires_at_epoch_ms: expires_at.timestamp_millis(),
+    });
+    request.set_timeout(Duration::from_secs(5));
+    request.metadata_mut().insert(
+        "x-internal-token",
+        config
+            .chat_internal_token
+            .parse()
+            .map_err(|_| ApiError::service_unavailable("ChatService token is invalid."))?,
     );
     let response = client
-        .post(url)
-        .header("X-Internal-Token", &config.chat_internal_token)
-        .json(&CreateChatRequest {
-            job_id,
-            user_one_id: recruiter_id,
-            user_two_id: worker_id,
-            expires_at,
-        })
-        .timeout(Duration::from_secs(5))
-        .send()
+        .clone()
+        .create_chat(request)
         .await
         .map_err(|error| {
             tracing::error!(%error, "ChatService request failed");
             ApiError::service_unavailable("Could not create the assignment chat.")
         })?;
 
-    if !response.status().is_success() {
-        tracing::error!(status = %response.status(), "ChatService rejected chat creation");
-        return Err(ApiError::service_unavailable(
-            "Could not create the assignment chat.",
-        ));
-    }
-
-    let response: CreateChatResponse = response.json().await.map_err(|error| {
-        tracing::error!(%error, "ChatService returned an invalid chat response");
-        ApiError::service_unavailable("ChatService returned an invalid chat response.")
-    })?;
+    let response = response.into_inner();
     if response.chat_id.trim().is_empty() {
         return Err(ApiError::service_unavailable(
             "ChatService returned an empty chat ID.",

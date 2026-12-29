@@ -20,3 +20,8 @@ CREATE TABLE IF NOT EXISTS public."user" (
 
 CREATE UNIQUE INDEX IF NOT EXISTS auth_users_email_unique_idx
     ON public."user" (lower(email));
+
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
+CREATE INDEX IF NOT EXISTS auth_users_display_name_trgm_idx
+    ON public."user" USING GIN (lower(display_name) gin_trgm_ops);

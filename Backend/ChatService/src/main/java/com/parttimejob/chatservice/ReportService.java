@@ -6,7 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.client.RestClientException;
+import io.grpc.StatusRuntimeException;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -40,7 +40,7 @@ public class ReportService {
                          ReportIntegrationClient integrations,
                          ReportDecisionStore decisionStore,
                          ObjectMapper objectMapper,
-                         @Value("${app.reports.admin-user-ids:}") String adminUserIds) {
+                         @Value("${REPORT_ADMIN_USER_IDS:}") String adminUserIds) {
         this.reportRepository = reportRepository;
         this.messageRepository = messageRepository;
         this.eventRepository = eventRepository;
@@ -114,7 +114,7 @@ public class ReportService {
         addEvent(id, userId, "CREATED", "Report opened.");
         try {
             integrations.open(context.assignment_id(), id);
-        } catch (RestClientException error) {
+        } catch (StatusRuntimeException error) {
             throw new ReportIntegrationException("MarketService could not lock this assignment report.", error);
         }
         return summary(report);
@@ -218,7 +218,7 @@ public class ReportService {
             }
             decisionStore.saveSettlement(reportId, userId, settlement);
             integrations.resolve(report, outcome);
-        } catch (RestClientException error) {
+        } catch (StatusRuntimeException error) {
             throw new ReportIntegrationException("A report settlement callback failed; the decision can be retried.", error);
         }
         Report resolved = decisionStore.finish(reportId, userId);
@@ -228,7 +228,7 @@ public class ReportService {
     private ReportContext fetchContext(String assignmentId) {
         try {
             return integrations.fetchContext(assignmentId);
-        } catch (RestClientException error) {
+        } catch (StatusRuntimeException error) {
             throw new ReportIntegrationException("Could not retrieve assignment report context from MarketService.", error);
         }
     }

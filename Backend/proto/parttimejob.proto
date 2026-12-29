@@ -1,0 +1,144 @@
+syntax = "proto3";
+
+package parttimejob;
+
+option java_package = "com.parttimejob.grpc";
+option java_multiple_files = true;
+
+service AuthService {
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}
+
+service ChatService {
+  rpc CreateChat(CreateChatRequest) returns (CreateChatResponse);
+}
+
+service MarketService {
+  rpc GetJobTitle(GetJobTitleRequest) returns (GetJobTitleResponse);
+  rpc GetPaymentSelection(GetPaymentSelectionRequest) returns (GetPaymentSelectionResponse);
+  rpc ConfirmPayment(PaymentSucceededEvent) returns (ConfirmPaymentResponse);
+  rpc GetAssignmentReportContext(GetAssignmentReportContextRequest) returns (AssignmentReportContextResponse);
+  rpc OpenAssignmentReport(OpenAssignmentReportRequest) returns (AssignmentReportUpdateResponse);
+  rpc ResolveAssignmentReport(ResolveAssignmentReportRequest) returns (AssignmentReportUpdateResponse);
+}
+
+service PaymentService {
+  rpc SettleReport(SettleReportRequest) returns (SettleReportResponse);
+}
+
+message GetUserRequest {
+  string user_id = 1;
+  string authorization = 2;
+}
+
+message GetUserResponse {
+  bool found = 1;
+  string id = 2;
+  string display_name = 3;
+  optional string avatar_url = 4;
+}
+
+message CreateChatRequest {
+  string job_id = 1;
+  string user_one_id = 2;
+  string user_two_id = 3;
+  int64 expires_at_epoch_ms = 4;
+}
+
+message CreateChatResponse {
+  string chat_id = 1;
+}
+
+message GetJobTitleRequest {
+  string job_id = 1;
+  string authorization = 2;
+}
+
+message GetJobTitleResponse {
+  string title = 1;
+}
+
+message GetPaymentSelectionRequest {
+  string selection_id = 1;
+}
+
+message GetPaymentSelectionResponse {
+  string id = 1;
+  string job_id = 2;
+  string request_id = 3;
+  string worker_id = 4;
+  string recruiter_id = 5;
+  string status = 6;
+  int64 amount = 7;
+  string currency = 8;
+  int64 payment_expires_at_epoch_ms = 9;
+}
+
+message PaymentSucceededEvent {
+  string event_id = 1;
+  string payment_id = 2;
+  string selection_id = 3;
+  int64 amount = 4;
+  string currency = 5;
+  int64 verified_at_epoch_ms = 6;
+}
+
+message ConfirmPaymentResponse {
+  bool accepted = 1;
+  string assignment_id = 2;
+  string assignment_status = 3;
+}
+
+message GetAssignmentReportContextRequest {
+  string assignment_id = 1;
+}
+
+message AssignmentReportContextResponse {
+  string assignment_id = 1;
+  string selection_id = 2;
+  string job_id = 3;
+  string worker_id = 4;
+  string recruiter_id = 5;
+  string assignment_status = 6;
+  string submission_status = 7;
+  optional int64 submitted_at_epoch_ms = 8;
+  int64 confirmed_at_epoch_ms = 9;
+  string chat_id = 10;
+  int64 chat_expires_at_epoch_ms = 11;
+  optional string submission_summary = 12;
+  optional string proof_photo_url = 13;
+}
+
+message OpenAssignmentReportRequest {
+  string assignment_id = 1;
+  string report_id = 2;
+}
+
+message ResolveAssignmentReportRequest {
+  string assignment_id = 1;
+  string report_id = 2;
+  string outcome = 3;
+}
+
+message AssignmentReportUpdateResponse {
+  string assignment_id = 1;
+  optional string report_id = 2;
+  string assignment_status = 3;
+  optional string report_outcome = 4;
+}
+
+message SettleReportRequest {
+  string selection_id = 1;
+  string report_id = 2;
+  string outcome = 3;
+  string reason = 4;
+}
+
+message SettleReportResponse {
+  string payment_id = 1;
+  string report_id = 2;
+  string outcome = 3;
+  int64 worker_payout_amount = 4;
+  int64 refund_amount = 5;
+  string settlement_status = 6;
+}

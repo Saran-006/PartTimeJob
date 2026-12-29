@@ -21,7 +21,7 @@ public class InternalReportSettlementController {
 
     public InternalReportSettlementController(
             PaymentWorkflowService paymentWorkflowService,
-            @Value("${app.payment.service-token}") String serviceToken
+            @Value("${PAYMENT_SERVICE_SECRET}") String serviceToken
     ) {
         this.paymentWorkflowService = paymentWorkflowService;
         this.serviceToken = serviceToken.getBytes(StandardCharsets.UTF_8);

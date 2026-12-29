@@ -30,8 +30,8 @@ public class PaymentWorkflowService {
             PaymentRepository paymentRepository,
             PaymentTransactionRepository transactionRepository,
             MarketServiceClient marketServiceClient,
-            @Value("${app.payment.checkout-base-url}") String checkoutBaseUrl,
-            @Value("${app.payment.frontend-url}") String frontendUrl
+            @Value("${PAYMENT_CHECKOUT_BASE_URL}") String checkoutBaseUrl,
+            @Value("${FRONTEND_URL}") String frontendUrl
     ) {
         this.paymentRepository = paymentRepository;
         this.transactionRepository = transactionRepository;

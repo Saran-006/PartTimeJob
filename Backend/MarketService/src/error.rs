@@ -38,6 +38,10 @@ struct ErrorMeta {
 }
 
 impl ApiError {
+    pub fn status_code(&self) -> StatusCode {
+        self.status
+    }
+
     pub fn bad_request(message: impl Into<String>) -> Self {
         Self::new(StatusCode::BAD_REQUEST, "BAD_REQUEST", message)
     }

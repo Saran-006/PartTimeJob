@@ -21,7 +21,7 @@ public class ChatController {
     private final String internalToken;
 
     public ChatController(ChatService chatService,
-                          @Value("${app.internal.token:}") String internalToken) {
+                          @Value("${CHAT_INTERNAL_TOKEN:}") String internalToken) {
         this.chatService = chatService;
         this.internalToken = internalToken;
     }

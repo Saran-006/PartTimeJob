@@ -1,74 +1,89 @@
 package com.parttimejob.paymentservice;
 
+import com.parttimejob.grpc.GetPaymentSelectionRequest;
+import com.parttimejob.grpc.GetPaymentSelectionResponse;
+import com.parttimejob.grpc.ConfirmPaymentResponse;
+import com.parttimejob.grpc.MarketServiceGrpc;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import io.grpc.Metadata;
+import io.grpc.Status;
+import io.grpc.StatusRuntimeException;
+import io.grpc.stub.MetadataUtils;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.client.RestClientException;
-import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.server.ResponseStatusException;
+
+import jakarta.annotation.PreDestroy;
+import java.time.Instant;
+import java.util.concurrent.TimeUnit;
 
 @Component
 public class MarketServiceClient {
-    private final RestClient restClient;
+    private final ManagedChannel channel;
+    private final MarketServiceGrpc.MarketServiceBlockingStub stub;
     private final String serviceToken;
 
     public MarketServiceClient(
-            RestClient.Builder builder,
-            @Value("${app.market.base-url}") String marketBaseUrl,
-            @Value("${app.payment.service-token}") String serviceToken
+            @Value("${GATEWAY_GRPC_ADDRESS:127.0.0.1:9090}") String gatewayAddress,
+            @Value("${PAYMENT_SERVICE_SECRET}") String serviceToken
     ) {
-        this.restClient = builder.baseUrl(marketBaseUrl).build();
         this.serviceToken = serviceToken;
+        channel = ManagedChannelBuilder.forTarget(gatewayAddress).usePlaintext().build();
+        Metadata metadata = new Metadata();
+        metadata.put(Metadata.Key.of("x-payment-service-token", Metadata.ASCII_STRING_MARSHALLER),
+                serviceToken);
+        stub = MarketServiceGrpc.newBlockingStub(channel)
+                .withInterceptors(MetadataUtils.newAttachHeadersInterceptor(metadata));
     }
 
     public MarketSelection fetchPendingSelection(String selectionId) {
         requireServiceToken();
         try {
-            MarketSelectionEnvelope response = restClient.get()
-                    .uri("/internal/selections/{selectionId}", selectionId)
-                    .header("x-payment-service-token", serviceToken)
-                    .retrieve()
-                    .body(MarketSelectionEnvelope.class);
-            if (response == null || response.selection() == null) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_GATEWAY,
-                        "MarketService returned an empty selection response."
-                );
-            }
-            return response.selection();
-        } catch (RestClientResponseException exception) {
-            throw mapMarketError(exception, "Could not verify this selection.");
-        } catch (RestClientException exception) {
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "MarketService is unavailable; the payment was not created.",
-                    exception
+            GetPaymentSelectionResponse response = stub
+                    .withDeadlineAfter(5, TimeUnit.SECONDS)
+                    .getPaymentSelection(GetPaymentSelectionRequest.newBuilder()
+                            .setSelectionId(selectionId)
+                            .build());
+            return new MarketSelection(
+                    response.getId(),
+                    response.getJobId(),
+                    response.getRequestId(),
+                    response.getWorkerId(),
+                    response.getRecruiterId(),
+                    response.getStatus(),
+                    response.getAmount(),
+                    response.getCurrency(),
+                    Instant.ofEpochMilli(response.getPaymentExpiresAtEpochMs())
             );
+        } catch (StatusRuntimeException exception) {
+            throw mapMarketError(exception, "Could not verify this selection.");
         }
     }
 
-    public void confirmPayment(PaymentSucceededEvent event) {
+    public void confirmPayment(com.parttimejob.paymentservice.PaymentSucceededEvent event) {
         requireServiceToken();
         try {
-            MarketPaymentResult response = restClient.post()
-                    .uri("/internal/payments/succeeded")
-                    .header("x-payment-service-token", serviceToken)
-                    .body(event)
-                    .retrieve()
-                    .body(MarketPaymentResult.class);
-            if (response == null || !response.accepted()) {
+            ConfirmPaymentResponse response = stub.withDeadlineAfter(5, TimeUnit.SECONDS)
+                    .confirmPayment(com.parttimejob.grpc.PaymentSucceededEvent.newBuilder()
+                            .setEventId(event.eventId())
+                            .setPaymentId(event.paymentId())
+                            .setSelectionId(event.selectionId())
+                            .setAmount(event.amount())
+                            .setCurrency(event.currency())
+                            .setVerifiedAtEpochMs(event.verifiedAt().toEpochMilli())
+                            .build());
+            if (!response.getAccepted()) {
                 throw new ResponseStatusException(
                         HttpStatus.BAD_GATEWAY,
                         "MarketService did not confirm the payment."
                 );
             }
-        } catch (RestClientResponseException exception) {
-            throw mapMarketError(exception, "MarketService could not confirm the payment.");
-        } catch (RestClientException exception) {
+        } catch (StatusRuntimeException exception) {
             throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "MarketService is unavailable; retry the demo payment.",
+                    mapStatus(exception),
+                    "MarketService could not confirm the payment.",
                     exception
             );
         }
@@ -83,16 +98,24 @@ public class MarketServiceClient {
         }
     }
 
-    private ResponseStatusException mapMarketError(
-            RestClientResponseException exception,
-            String message
-    ) {
-        HttpStatus status = switch (exception.getStatusCode().value()) {
-            case 401, 403 -> HttpStatus.SERVICE_UNAVAILABLE;
-            case 404 -> HttpStatus.NOT_FOUND;
-            case 409 -> HttpStatus.CONFLICT;
+    private ResponseStatusException mapMarketError(StatusRuntimeException exception, String message) {
+        HttpStatus status = mapStatus(exception);
+        return new ResponseStatusException(status, message, exception);
+    }
+
+    private HttpStatus mapStatus(StatusRuntimeException exception) {
+        Status.Code code = exception.getStatus().getCode();
+        return switch (code) {
+            case UNAUTHENTICATED, PERMISSION_DENIED -> HttpStatus.SERVICE_UNAVAILABLE;
+            case NOT_FOUND -> HttpStatus.NOT_FOUND;
+            case ALREADY_EXISTS, FAILED_PRECONDITION, ABORTED -> HttpStatus.CONFLICT;
+            case UNAVAILABLE -> HttpStatus.SERVICE_UNAVAILABLE;
             default -> HttpStatus.BAD_GATEWAY;
         };
-        return new ResponseStatusException(status, message, exception);
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        channel.shutdownNow();
     }
 }

@@ -22,7 +22,7 @@ public class JwtChannelInterceptor implements ChannelInterceptor {
     private final SecretKey jwtKey;
     private final ChatService chatService;
 
-    public JwtChannelInterceptor(@Value("${app.jwt.secret}") String jwtSecret,
+    public JwtChannelInterceptor(@Value("${JWT_SECRET}") String jwtSecret,
                                  ChatService chatService) {
         this.jwtKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
         this.chatService = chatService;

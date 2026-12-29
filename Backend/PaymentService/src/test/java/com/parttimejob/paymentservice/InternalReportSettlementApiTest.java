@@ -18,7 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(InternalReportSettlementController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@TestPropertySource(properties = "app.payment.service-token=service-secret")
+@TestPropertySource(properties = "PAYMENT_SERVICE_SECRET=service-secret")
 class InternalReportSettlementApiTest {
     @Autowired
     private MockMvc mockMvc;

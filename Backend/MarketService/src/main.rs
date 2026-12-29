@@ -1,7 +1,7 @@
 use std::time::Duration;
 use std::{error::Error, path::Path};
 
-use market_service::{config::Config, db, router, state::AppState};
+use market_service::{config::Config, db, grpc, router, state::AppState};
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
 
@@ -35,7 +35,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
         }
     });
 
-    let app = router::build(AppState::new(pool, config.clone()));
+    let state = AppState::new(pool, config.clone());
+    let grpc_state = state.clone();
+    let grpc_address = config.grpc_address;
+    tokio::spawn(async move {
+        tracing::info!("MarketService gRPC listening on {}", grpc_address);
+        if let Err(error) = tonic::transport::Server::builder()
+            .add_service(grpc::market_service_server::MarketServiceServer::new(
+                grpc::MarketGrpcService::new(grpc_state),
+            ))
+            .serve(grpc_address.into())
+            .await
+        {
+            tracing::error!(%error, "MarketService gRPC server stopped");
+        }
+    });
+
+    let app = router::build(state);
     let listener = tokio::net::TcpListener::bind(config.app_address).await?;
 
     tracing::info!("MarketService listening on {}", config.app_address);

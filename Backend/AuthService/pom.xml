@@ -19,6 +19,7 @@
 
     <properties>
         <java.version>17</java.version>
+        <grpc.version>1.69.0</grpc.version>
     </properties>
 
     <dependencies>
@@ -65,6 +66,31 @@
             <scope>runtime</scope>
         </dependency>
         <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-netty-shaded</artifactId>
+            <version>${grpc.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-protobuf</artifactId>
+            <version>${grpc.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.protobuf</groupId>
+            <artifactId>protobuf-java</artifactId>
+            <version>4.28.3</version>
+        </dependency>
+        <dependency>
+            <groupId>io.grpc</groupId>
+            <artifactId>grpc-stub</artifactId>
+            <version>${grpc.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>javax.annotation</groupId>
+            <artifactId>javax.annotation-api</artifactId>
+            <version>1.3.2</version>
+        </dependency>
+        <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
@@ -72,7 +98,80 @@
     </dependencies>
 
     <build>
+        <extensions>
+            <extension>
+                <groupId>kr.motd.maven</groupId>
+                <artifactId>os-maven-plugin</artifactId>
+                <version>1.7.1</version>
+            </extension>
+        </extensions>
         <plugins>
+            <plugin>
+                <groupId>org.xolstice.maven.plugins</groupId>
+                <artifactId>protobuf-maven-plugin</artifactId>
+                <version>0.6.1</version>
+                <configuration>
+                    <protoSourceRoot>${project.build.directory}/proto</protoSourceRoot>
+                    <protocArtifact>com.google.protobuf:protoc:4.28.3:exe:${os.detected.classifier}</protocArtifact>
+                    <pluginId>grpc-java</pluginId>
+                    <pluginArtifact>io.grpc:protoc-gen-grpc-java:${grpc.version}:exe:${os.detected.classifier}</pluginArtifact>
+                </configuration>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>compile</goal>
+                            <goal>compile-custom</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.1.0</version>
+                <executions>
+                    <execution>
+                        <id>prepare-shared-proto</id>
+                        <phase>initialize</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <copy file="${project.basedir}/../proto/parttimejob.proto"
+                                      tofile="${project.build.directory}/proto/parttimejob.proto"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>clean-generated-code-warnings</id>
+                        <phase>generate-sources</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <replace dir="${project.build.directory}/generated-sources/protobuf/java"
+                                         includes="**/*.java"
+                                         token="  public int hashCode() {"
+                                         value="  @SuppressWarnings(&quot;unchecked&quot;)&#10;  public int hashCode() {"/>
+                                <replace dir="${project.build.directory}/generated-sources/protobuf/grpc-java"
+                                         includes="**/*Grpc.java"
+                                         token="    @java.lang.SuppressWarnings(&quot;unchecked&quot;)"
+                                         value=""/>
+                                <replace dir="${project.build.directory}/generated-sources/protobuf/grpc-java"
+                                         includes="**/*Grpc.java"
+                                         token="    public void invoke(Req request, io.grpc.stub.StreamObserver&lt;Resp&gt; responseObserver) {"
+                                         value="    @java.lang.SuppressWarnings(&quot;unchecked&quot;)&#10;    public void invoke(Req request, io.grpc.stub.StreamObserver&lt;Resp&gt; responseObserver) {"/>
+                                <replace dir="${project.build.directory}/generated-sources/protobuf/grpc-java"
+                                         includes="**/*Grpc.java"
+                                         token="io.grpc.protobuf.ProtoFileDescriptorSupplier, "
+                                         value=""/>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>

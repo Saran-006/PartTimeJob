@@ -1,60 +1,71 @@
 package com.parttimejob.chatservice;
 
+import com.parttimejob.grpc.AuthServiceGrpc;
+import com.parttimejob.grpc.GetUserRequest;
+import com.parttimejob.grpc.GetUserResponse;
+import com.parttimejob.grpc.GetJobTitleRequest;
+import com.parttimejob.grpc.GetJobTitleResponse;
+import com.parttimejob.grpc.MarketServiceGrpc;
+import io.grpc.ManagedChannel;
+import io.grpc.ManagedChannelBuilder;
+import io.grpc.StatusRuntimeException;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.ParameterizedTypeReference;
-import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
-import org.springframework.web.client.RestClient;
 
-import java.util.Map;
+import jakarta.annotation.PreDestroy;
+import java.util.concurrent.TimeUnit;
 
 @Service
 public class RemoteLookupService {
-    private final RestClient authClient;
-    private final RestClient marketClient;
+    private final ManagedChannel gatewayChannel;
+    private final AuthServiceGrpc.AuthServiceBlockingStub authStub;
+    private final MarketServiceGrpc.MarketServiceBlockingStub marketStub;
 
     public RemoteLookupService(
-            @Value("${app.auth.base-url}") String authBaseUrl,
-            @Value("${app.market.base-url}") String marketBaseUrl
+            @Value("${GATEWAY_GRPC_ADDRESS:127.0.0.1:9090}") String gatewayAddress
     ) {
-        this.authClient = RestClient.builder().baseUrl(authBaseUrl).build();
-        this.marketClient = RestClient.builder().baseUrl(marketBaseUrl).build();
+        gatewayChannel = ManagedChannelBuilder.forTarget(gatewayAddress).usePlaintext().build();
+        authStub = AuthServiceGrpc.newBlockingStub(gatewayChannel);
+        marketStub = MarketServiceGrpc.newBlockingStub(gatewayChannel);
     }
 
     public Participant lookupParticipant(String userId, String authorization) {
         try {
-            Map<String, Object> response = authClient.get()
-                    .uri("/api/users/{id}", userId)
-                    .header(HttpHeaders.AUTHORIZATION, authorization)
-                    .retrieve()
-                    .body(new ParameterizedTypeReference<>() {});
-            Map<String, Object> data = (Map<String, Object>) response.get("data");
-            Map<String, Object> user = (Map<String, Object>) data.get("user");
+            GetUserResponse response = authStub
+                    .withDeadlineAfter(5, TimeUnit.SECONDS)
+                    .getUser(GetUserRequest.newBuilder()
+                            .setUserId(userId)
+                            .setAuthorization(authorization == null ? "" : authorization)
+                            .build());
+            if (!response.getFound()) {
+                return new Participant(userId, "PartTimeJobs user", null);
+            }
             return new Participant(
                     userId,
-                    String.valueOf(user.getOrDefault("display_name", "PartTimeJobs user")),
-                    user.get("avatar_url") == null ? null : String.valueOf(user.get("avatar_url"))
+                    response.getDisplayName().isBlank() ? "PartTimeJobs user" : response.getDisplayName(),
+                    response.hasAvatarUrl() ? response.getAvatarUrl() : null
             );
-        } catch (Exception ignored) {
+        } catch (StatusRuntimeException ignored) {
             return new Participant(userId, "PartTimeJobs user", null);
         }
     }
 
     public String lookupJobTitle(String jobId, String authorization) {
         try {
-            Map<String, Object> response = marketClient.get()
-                    .uri("/api/jobs/{id}", jobId)
-                    .header(HttpHeaders.AUTHORIZATION, authorization)
-                    .retrieve()
-                    .body(new ParameterizedTypeReference<>() {});
-            Map<String, Object> job = (Map<String, Object>) ((Map<String, Object>) response.get("job"));
-            if (job == null) {
-                Map<String, Object> data = (Map<String, Object>) response.get("data");
-                job = (Map<String, Object>) data.get("job");
-            }
-            return String.valueOf(job.getOrDefault("title", "Job " + jobId));
-        } catch (Exception ignored) {
+            GetJobTitleResponse response = marketStub
+                    .withDeadlineAfter(5, TimeUnit.SECONDS)
+                    .getJobTitle(GetJobTitleRequest.newBuilder()
+                            .setJobId(jobId)
+                            .setAuthorization(authorization == null ? "" : authorization)
+                            .build());
+            return response.getTitle().isBlank() ? "Job " + jobId : response.getTitle();
+        } catch (StatusRuntimeException ignored) {
             return "Job " + jobId;
         }
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        gatewayChannel.shutdownNow();
     }
 }

@@ -1,5 +1,7 @@
 use std::{env, net::SocketAddr};
 
+use tonic::transport::Endpoint;
+
 #[derive(Clone)]
 pub struct Config {
     pub database_url: String,
@@ -7,7 +9,8 @@ pub struct Config {
     pub gateway_secret: String,
     pub payment_service_secret: String,
     pub jwt_secret: String,
-    pub chat_service_url: String,
+    pub grpc_address: SocketAddr,
+    pub gateway_grpc_address: String,
     pub chat_internal_token: String,
 }
 
@@ -17,13 +20,19 @@ impl Config {
         let gateway_secret = required("MARKET_GATEWAY_SECRET")?;
         let payment_service_secret = required("PAYMENT_SERVICE_SECRET")?;
         let jwt_secret = required("JWT_SECRET")?;
-        let chat_service_url =
-            env::var("CHAT_SERVICE_URL").unwrap_or_else(|_| "http://127.0.0.1:8084".to_owned());
+        let gateway_grpc_address = env::var("GATEWAY_GRPC_ADDRESS")
+            .unwrap_or_else(|_| "127.0.0.1:9090".to_owned());
+        Endpoint::from_shared(format!("http://{gateway_grpc_address}"))
+            .map_err(|error| format!("GATEWAY_GRPC_ADDRESS must be a valid address: {error}"))?;
         let chat_internal_token = env::var("CHAT_INTERNAL_TOKEN").unwrap_or_default();
         let app_address = env::var("APP_ADDRESS")
             .unwrap_or_else(|_| "127.0.0.1:8082".to_owned())
             .parse()
             .map_err(|error| format!("APP_ADDRESS must be a valid socket address: {error}"))?;
+        let grpc_address = env::var("GRPC_ADDRESS")
+            .unwrap_or_else(|_| "127.0.0.1:9082".to_owned())
+            .parse()
+            .map_err(|error| format!("GRPC_ADDRESS must be a valid socket address: {error}"))?;
 
         if gateway_secret.len() < 32 {
             return Err("MARKET_GATEWAY_SECRET must be at least 32 characters long".to_owned());
@@ -41,7 +50,8 @@ impl Config {
             gateway_secret,
             payment_service_secret,
             jwt_secret,
-            chat_service_url,
+            grpc_address,
+            gateway_grpc_address,
             chat_internal_token,
         })
     }

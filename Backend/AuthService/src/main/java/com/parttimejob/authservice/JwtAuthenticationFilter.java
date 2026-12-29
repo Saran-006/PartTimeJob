@@ -22,7 +22,7 @@ import java.util.List;
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private final SecretKey jwtKey;
 
-    public JwtAuthenticationFilter(@Value("${app.jwt.secret}") String jwtSecret) {
+    public JwtAuthenticationFilter(@Value("${JWT_SECRET}") String jwtSecret) {
         this.jwtKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
     }
 

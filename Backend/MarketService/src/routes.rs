@@ -1397,6 +1397,24 @@ pub async fn payment_succeeded(
             "The payment was verified after the selection expired.",
         ));
     }
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
+        .bind(&selection.worker_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(database_error)?;
+    let already_working = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM assignments WHERE worker_id = $1 \
+         AND status IN ('CONFIRMED', 'IN_PROGRESS'))",
+    )
+    .bind(&selection.worker_id)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    if already_working {
+        return Err(ApiError::conflict(
+            "This worker is already assigned to an active job.",
+        ));
+    }
     sqlx::query(
         "INSERT INTO processed_payment_events (event_id, payment_id, selection_id) VALUES ($1, $2, $3)",
     )
@@ -1470,7 +1488,13 @@ pub async fn payment_succeeded(
     .bind(&chat_id)
     .execute(&mut *tx)
     .await
-    .map_err(database_error)?;
+    .map_err(|error| {
+        if is_unique_violation(&error) {
+            ApiError::conflict("This worker is already assigned to an active job.")
+        } else {
+            database_error(error)
+        }
+    })?;
     let outbox_payload = json!({
         "event_id": format!("evt_{assignment_id}"),
         "assignment_id": assignment_id,

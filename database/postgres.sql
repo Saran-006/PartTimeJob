@@ -6,6 +6,8 @@ CREATE SCHEMA IF NOT EXISTS market_service;
 CREATE SCHEMA IF NOT EXISTS chat_service;
 CREATE SCHEMA IF NOT EXISTS payment_service;
 
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+
 CREATE TABLE auth_service.user (
     id TEXT PRIMARY KEY,
     display_name VARCHAR(100) NOT NULL,
@@ -31,6 +33,8 @@ CREATE UNIQUE INDEX auth_users_email_unique_idx
     ON auth_service.user (lower(email));
 CREATE INDEX auth_users_skills_gin_idx
     ON auth_service.user USING GIN (skills);
+CREATE INDEX auth_users_display_name_trgm_idx
+    ON auth_service.user USING GIN (lower(display_name) gin_trgm_ops);
 
 CREATE TABLE market_service.jobs (
     id TEXT PRIMARY KEY,
@@ -67,6 +71,10 @@ CREATE INDEX market_jobs_recruiter_status_idx
     ON market_service.jobs (recruiter_id, status, created_at DESC);
 CREATE INDEX market_jobs_skills_gin_idx
     ON market_service.jobs USING GIN (skills);
+CREATE INDEX market_jobs_title_trgm_idx
+    ON market_service.jobs USING GIN (title gin_trgm_ops);
+CREATE INDEX market_jobs_description_trgm_idx
+    ON market_service.jobs USING GIN (description gin_trgm_ops);
 
 CREATE TABLE market_service.job_requests (
     request_id TEXT PRIMARY KEY,
