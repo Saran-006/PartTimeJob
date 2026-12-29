@@ -63,11 +63,11 @@ async function authRequest(path, body, method = 'POST', authenticated = false) {
 }
 
 export function registerUser(user) {
-  return authRequest('/register', user);
+  return authRequest('/api/auth/register', user);
 }
 
 export function loginUser(credentials) {
-  return authRequest('/login', credentials);
+  return authRequest('/api/auth/login', credentials);
 }
 
 export function getCurrentUser() {
