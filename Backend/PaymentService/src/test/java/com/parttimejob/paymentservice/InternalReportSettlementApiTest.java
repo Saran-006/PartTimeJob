@@ -18,7 +18,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @WebMvcTest(InternalReportSettlementController.class)
 @AutoConfigureMockMvc(addFilters = false)
-@TestPropertySource(properties = "PAYMENT_SERVICE_SECRET=service-secret")
+@TestPropertySource(properties = {
+        "PAYMENT_SERVICE_SECRET=service-secret",
+        "JWT_SECRET=test-only-payment-jwt-secret-32-bytes-minimum"
+})
 class InternalReportSettlementApiTest {
     @Autowired
     private MockMvc mockMvc;
