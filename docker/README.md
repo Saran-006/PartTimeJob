@@ -34,4 +34,19 @@ loadable environment file. Do not copy local `.env` files into an image.
 
 The frontend Nginx image serves HTTP on port 80. Terminate TLS at the AWS
 ingress/load balancer or other deployment edge, and restrict public access
-using that platform's network controls.
+using that platform's network controls. The Compose stack publishes only the
+frontend port; backend REST and gRPC ports stay on the private Compose network.
+Allow inbound traffic only to the TLS edge (and the frontend port when serving
+HTTP directly). Do not expose backend ports or the gRPC gateway to the internet.
+
+Set `FRONTEND_ORIGINS` to a comma-separated list of exact browser origins
+(scheme, hostname, and optional port; no path, trailing slash, or `*`). It is
+shared by the REST services and ChatService's WebSocket endpoint. An empty value
+disables cross-origin browser access; same-origin traffic through Nginx does
+not require CORS.
+
+Image health checks call each service's `/health` endpoint. The backend checks
+also verify their PostgreSQL connection, and Compose waits until all backends
+are healthy before starting the frontend. PostgreSQL is external (for example,
+Render); Compose does not start a local database. See [Render PostgreSQL deployment](../docs/render-postgres-deployment.md)
+for database setup, schema initialization, and deployment steps.

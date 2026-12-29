@@ -9,7 +9,7 @@ RUN cargo build --locked --release
 
 FROM debian:bookworm-slim
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
+    && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --create-home app
 COPY --from=build --chown=app:app /workspace/target/release/market-service /usr/local/bin/market-service
@@ -19,4 +19,6 @@ ENV GRPC_ADDRESS=0.0.0.0:9082
 ENV GATEWAY_GRPC_ADDRESS=nginx:9090
 EXPOSE 8082
 EXPOSE 9082
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=30s \
+    CMD curl --fail --silent --output /dev/null http://127.0.0.1:8082/health || exit 1
 ENTRYPOINT ["/usr/local/bin/market-service"]

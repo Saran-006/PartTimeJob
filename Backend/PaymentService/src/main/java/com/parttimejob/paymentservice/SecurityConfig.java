@@ -23,13 +23,21 @@ public class SecurityConfig {
 
     public SecurityConfig(
             JwtAuthenticationFilter jwtAuthenticationFilter,
-            @Value("${FRONTEND_ORIGINS:*}") String origins
+            @Value("${FRONTEND_ORIGINS:}") String origins
     ) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
         this.allowedOrigins = Arrays.stream(origins.split(","))
                 .map(String::trim)
                 .filter(origin -> !origin.isEmpty())
+                .map(SecurityConfig::requireExactOrigin)
                 .toList();
+    }
+
+    private static String requireExactOrigin(String origin) {
+        if ("*".equals(origin)) {
+            throw new IllegalArgumentException("FRONTEND_ORIGINS must not contain wildcard origins");
+        }
+        return origin;
     }
 
     @Bean
@@ -53,7 +61,7 @@ public class SecurityConfig {
     @Bean
     CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration configuration = new CorsConfiguration();
-        configuration.setAllowedOriginPatterns(allowedOrigins);
+        configuration.setAllowedOrigins(allowedOrigins);
         configuration.setAllowedMethods(List.of("GET", "POST", "OPTIONS"));
         configuration.setAllowedHeaders(List.of("*"));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

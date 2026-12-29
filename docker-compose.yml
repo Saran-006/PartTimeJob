@@ -15,6 +15,7 @@ services:
       DB_USERNAME: ${AUTH_DB_USERNAME}
       DB_PASSWORD: ${AUTH_DB_PASSWORD}
       JWT_SECRET: ${JWT_SECRET}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-}
     networks:
       - parttimejob-net
 
@@ -34,6 +35,7 @@ services:
       PAYMENT_SERVICE_SECRET: ${PAYMENT_SERVICE_SECRET}
       JWT_SECRET: ${JWT_SECRET}
       CHAT_INTERNAL_TOKEN: ${CHAT_INTERNAL_TOKEN}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-}
       RUST_LOG: info
     networks:
       - parttimejob-net
@@ -58,7 +60,7 @@ services:
       PAYMENT_SERVICE_SECRET: ${PAYMENT_SERVICE_SECRET}
       PAYMENT_CHECKOUT_BASE_URL: ${PUBLIC_BASE_URL}
       FRONTEND_URL: ${PUBLIC_BASE_URL}
-      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-}
     networks:
       - parttimejob-net
 
@@ -82,6 +84,7 @@ services:
       CHAT_INTERNAL_TOKEN: ${CHAT_INTERNAL_TOKEN}
       PAYMENT_SERVICE_TOKEN: ${PAYMENT_SERVICE_SECRET}
       REPORT_ADMIN_USER_IDS: ${REPORT_ADMIN_USER_IDS:-}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS:-}
     networks:
       - parttimejob-net
 
@@ -98,10 +101,14 @@ services:
     ports:
       - "80:80"
     depends_on:
-      - auth-service
-      - market-service
-      - payment-service
-      - chat-service
+      auth-service:
+        condition: service_healthy
+      market-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      chat-service:
+        condition: service_healthy
     networks:
       parttimejob-net:
         aliases:

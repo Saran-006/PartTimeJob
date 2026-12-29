@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use axum::{
     Json,
     extract::{Path, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     response::IntoResponse,
 };
 use chrono::{DateTime, Duration, SecondsFormat, Utc};
@@ -42,8 +42,19 @@ pub struct HealthResponse {
     status: &'static str,
 }
 
-pub async fn health() -> impl IntoResponse {
-    Json(HealthResponse { status: "ok" })
+pub async fn health(State(state): State<AppState>) -> impl IntoResponse {
+    match sqlx::query("SELECT 1").execute(&state.pool).await {
+        Ok(_) => (StatusCode::OK, Json(HealthResponse { status: "ok" })),
+        Err(error) => {
+            tracing::warn!(error = %error, "Database readiness check failed");
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(HealthResponse {
+                    status: "unavailable",
+                }),
+            )
+        }
+    }
 }
 
 pub async fn list_jobs(

@@ -3,11 +3,13 @@ use axum::{
     http::Method,
     routing::{delete, get, post},
 };
-use tower_http::cors::{AllowHeaders, Any, CorsLayer};
+use tower_http::cors::{AllowHeaders, AllowOrigin, CorsLayer};
 
 use crate::{routes, state::AppState};
 
 pub fn build(state: AppState) -> Router {
+    let frontend_origins = state.config.frontend_origins.clone();
+
     Router::new()
         .route("/health", get(routes::health))
         .route("/api/jobs", get(routes::list_jobs).post(routes::create_job))
@@ -81,7 +83,7 @@ pub fn build(state: AppState) -> Router {
         .with_state(state)
         .layer(
             CorsLayer::new()
-                .allow_origin(Any)
+                .allow_origin(AllowOrigin::list(frontend_origins))
                 .allow_methods([Method::GET, Method::POST, Method::PATCH, Method::DELETE])
                 .allow_headers(AllowHeaders::mirror_request()),
         )
