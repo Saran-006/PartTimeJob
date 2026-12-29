@@ -33,7 +33,7 @@ public class User {
    @Column(length = 30)
    private String phone;
 
-   @Column(name = "avatar_url")
+   @Column(name = "avatar_url", length = 2048)
    private String avatarUrl;
 
    @Column(length = 300, nullable = false)

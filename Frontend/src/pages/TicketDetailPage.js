@@ -8,7 +8,7 @@ import {
   sendReportMessage,
   updateReportReview,
 } from '../api/chatService';
-import { formatTimestamp } from '../utils/formatters';
+import { formatPay, formatTimestamp } from '../utils/formatters';
 
 const OUTCOMES = [
   ['FULL_WORKER_PAY', 'Full worker pay'],
@@ -144,8 +144,8 @@ export default function TicketDetailPage() {
                 <h2>Decision</h2>
                 <strong>{OUTCOMES.find(([value]) => value === report.outcome)?.[1] || report.outcome.replaceAll('_', ' ')}</strong>
                 <p>{report.decision_reason || 'No decision reason was provided.'}</p>
-                {report.worker_payout_amount != null && <small>Worker payout: {report.worker_payout_amount}</small>}
-                {report.refund_amount != null && <small>Refund: {report.refund_amount}</small>}
+                {report.worker_payout_amount != null && <small>Worker payout: {formatPay(report.worker_payout_amount)}</small>}
+                {report.refund_amount != null && <small>Refund: {formatPay(report.refund_amount)}</small>}
               </section>
             )}
 

@@ -124,7 +124,7 @@ public class AuthService {
                 .claim("skills", user.getSkills())
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(now.plusSeconds(accessTokenSeconds)))
-                .signWith(jwtKey)
+                .signWith(jwtKey, Jwts.SIG.HS256)
                 .compact();
 
         Map<String, Object> auth = new HashMap<>();
@@ -134,7 +134,6 @@ public class AuthService {
 
         Map<String, Object> userData = publicProfile(user);
         userData.put("email", user.getEmail());
-        userData.put("password_hash", null);
 
         Map<String, Object> data = new HashMap<>();
         data.put("user", userData);

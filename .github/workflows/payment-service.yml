@@ -4,16 +4,22 @@ on:
   push:
     paths:
       - "Backend/PaymentService/**"
+      - "Backend/proto/**"
       - "docker/Dockerfile.payment"
       - ".dockerignore"
       - ".github/workflows/payment-service.yml"
   pull_request:
     paths:
       - "Backend/PaymentService/**"
+      - "Backend/proto/**"
       - "docker/Dockerfile.payment"
       - ".dockerignore"
       - ".github/workflows/payment-service.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ci-payment-service-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

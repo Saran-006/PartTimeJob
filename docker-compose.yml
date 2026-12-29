@@ -1,0 +1,109 @@
+services:
+  auth-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.auth
+    image: parttimejob/auth-service:latest
+    container_name: parttimejob-auth
+    restart: unless-stopped
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 8081
+      GRPC_PORT: 9081
+      DB_URL: ${AUTH_DB_URL}
+      DB_USERNAME: ${AUTH_DB_USERNAME}
+      DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+    networks:
+      - parttimejob-net
+
+  market-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.market
+    image: parttimejob/market-service:latest
+    container_name: parttimejob-market
+    restart: unless-stopped
+    environment:
+      APP_ADDRESS: 0.0.0.0:8082
+      GRPC_ADDRESS: 0.0.0.0:9082
+      GATEWAY_GRPC_ADDRESS: nginx:9090
+      DATABASE_URL: ${MARKET_DATABASE_URL}
+      MARKET_GATEWAY_SECRET: ${MARKET_GATEWAY_SECRET}
+      PAYMENT_SERVICE_SECRET: ${PAYMENT_SERVICE_SECRET}
+      JWT_SECRET: ${JWT_SECRET}
+      CHAT_INTERNAL_TOKEN: ${CHAT_INTERNAL_TOKEN}
+      RUST_LOG: info
+    networks:
+      - parttimejob-net
+
+  payment-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.payment
+    image: parttimejob/payment-service:latest
+    container_name: parttimejob-payment
+    restart: unless-stopped
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      PORT: 8083
+      GRPC_PORT: 9083
+      GATEWAY_GRPC_ADDRESS: nginx:9090
+      DATABASE_URL: ${PAYMENT_DB_URL}
+      DB_USERNAME: ${MARKET_DB_USERNAME}
+      DB_PASSWORD: ${MARKET_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      PAYMENT_SERVICE_SECRET: ${PAYMENT_SERVICE_SECRET}
+      PAYMENT_CHECKOUT_BASE_URL: ${PUBLIC_BASE_URL}
+      FRONTEND_URL: ${PUBLIC_BASE_URL}
+      FRONTEND_ORIGINS: ${FRONTEND_ORIGINS}
+    networks:
+      - parttimejob-net
+
+  chat-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.chat
+    image: parttimejob/chat-service:latest
+    container_name: parttimejob-chat
+    restart: unless-stopped
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SERVER_PORT: 8084
+      GRPC_PORT: 9084
+      GATEWAY_GRPC_ADDRESS: nginx:9090
+      CHAT_DATABASE_URL: ${CHAT_DB_URL}
+      DB_USERNAME: ${AUTH_DB_USERNAME}
+      DB_PASSWORD: ${AUTH_DB_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET}
+      CHAT_INTERNAL_TOKEN: ${CHAT_INTERNAL_TOKEN}
+      PAYMENT_SERVICE_TOKEN: ${PAYMENT_SERVICE_SECRET}
+      REPORT_ADMIN_USER_IDS: ${REPORT_ADMIN_USER_IDS:-}
+    networks:
+      - parttimejob-net
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+      args:
+        FRONTEND_DIR: Frontend
+        REACT_APP_API_HOST: ${REACT_APP_API_HOST:-}
+    image: parttimejob/frontend:latest
+    container_name: parttimejob-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    depends_on:
+      - auth-service
+      - market-service
+      - payment-service
+      - chat-service
+    networks:
+      parttimejob-net:
+        aliases:
+          - nginx
+
+networks:
+  parttimejob-net:
+    driver: bridge

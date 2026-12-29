@@ -1,5 +1,13 @@
 const configuredHost = process.env.REACT_APP_API_HOST?.trim();
 
-export const apiBaseUrl = configuredHost
-  ? `http://${configuredHost}`
-  : window.location.origin;
+function resolveApiBaseUrl(host) {
+  if (!host) {
+    return window.location.origin;
+  }
+  if (/^https?:\/\//i.test(host)) {
+    return host.replace(/\/+$/, '');
+  }
+  return `${window.location.protocol}//${host.replace(/\/+$/, '')}`;
+}
+
+export const apiBaseUrl = resolveApiBaseUrl(configuredHost);

@@ -192,6 +192,15 @@ fn verify_jwt(token: &str, secret: &str) -> Result<bool, ApiError> {
         return Ok(false);
     };
 
+    let header_bytes = URL_SAFE_NO_PAD
+        .decode(header)
+        .map_err(|_| ApiError::unauthorized())?;
+    let header_json: Value =
+        serde_json::from_slice(&header_bytes).map_err(|_| ApiError::unauthorized())?;
+    if header_json.get("alg").and_then(Value::as_str) != Some("HS256") {
+        return Ok(false);
+    }
+
     let mut mac =
         Hmac::<Sha256>::new_from_slice(secret.as_bytes()).map_err(|_| ApiError::unauthorized())?;
     mac.update(format!("{header}.{payload}").as_bytes());

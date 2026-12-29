@@ -4,16 +4,22 @@ on:
   push:
     paths:
       - "Backend/MarketService/**"
+      - "Backend/proto/**"
       - "docker/Dockerfile.market"
       - ".dockerignore"
       - ".github/workflows/market-service.yml"
   pull_request:
     paths:
       - "Backend/MarketService/**"
+      - "Backend/proto/**"
       - "docker/Dockerfile.market"
       - ".dockerignore"
       - ".github/workflows/market-service.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ci-market-service-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

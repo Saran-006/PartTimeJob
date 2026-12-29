@@ -4,16 +4,22 @@ on:
   push:
     paths:
       - "Backend/ChatService/**"
+      - "Backend/proto/**"
       - "docker/Dockerfile.chat"
       - ".dockerignore"
       - ".github/workflows/chat-service.yml"
   pull_request:
     paths:
       - "Backend/ChatService/**"
+      - "Backend/proto/**"
       - "docker/Dockerfile.chat"
       - ".dockerignore"
       - ".github/workflows/chat-service.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ci-chat-service-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

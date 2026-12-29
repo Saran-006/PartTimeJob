@@ -4,16 +4,22 @@ on:
   push:
     paths:
       - "Backend/AuthService/**"
+      - "Backend/proto/**"
       - "docker/Dockerfile.auth"
       - ".dockerignore"
       - ".github/workflows/auth-service.yml"
   pull_request:
     paths:
       - "Backend/AuthService/**"
+      - "Backend/proto/**"
       - "docker/Dockerfile.auth"
       - ".dockerignore"
       - ".github/workflows/auth-service.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ci-auth-service-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

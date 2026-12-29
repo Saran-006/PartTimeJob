@@ -4,7 +4,7 @@ CREATE TABLE IF NOT EXISTS public."user" (
     email VARCHAR(320) NOT NULL,
     password_hash VARCHAR(255) NOT NULL,
     phone VARCHAR(30),
-    avatar_url VARCHAR(255),
+    avatar_url VARCHAR(2048),
     bio VARCHAR(300) NOT NULL DEFAULT '',
     headline VARCHAR(150),
     location VARCHAR(150),

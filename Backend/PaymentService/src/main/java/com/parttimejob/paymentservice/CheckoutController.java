@@ -23,11 +23,17 @@ public class CheckoutController {
             HttpServletRequest request,
             Model model
     ) {
-        model.addAttribute("payment", paymentWorkflowService.getCheckout(paymentId));
-        model.addAttribute(
-                "marketplaceUrl",
-                request.getScheme() + "://" + request.getServerName()
-        );
+        PaymentCheckoutView checkoutView = paymentWorkflowService.getCheckout(paymentId);
+        String marketplaceUrl = checkoutView.frontendUrl();
+        if (marketplaceUrl == null || marketplaceUrl.isBlank()) {
+            int port = request.getServerPort();
+            boolean isDefaultPort = ("http".equalsIgnoreCase(request.getScheme()) && port == 80)
+                    || ("https".equalsIgnoreCase(request.getScheme()) && port == 443);
+            marketplaceUrl = request.getScheme() + "://" + request.getServerName()
+                    + (isDefaultPort ? "" : ":" + port);
+        }
+        model.addAttribute("payment", checkoutView);
+        model.addAttribute("marketplaceUrl", marketplaceUrl);
         return "checkout";
     }
 

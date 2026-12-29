@@ -1,0 +1,199 @@
+name: Deploy to AWS
+
+# Required GitHub repository variables (Settings -> Secrets and variables -> Actions -> Variables):
+#   AWS_REGION          e.g. ap-south-1
+#   AWS_ROLE_ARN        IAM role ARN trusted by GitHub OIDC for ECR push + SSM send-command
+#   EC2_INSTANCE_ID     e.g. i-0123456789abcdef0
+#   ECR_PREFIX          (optional, defaults to parttimejob)
+#   DEPLOY_DIR          (optional, defaults to /opt/parttimejob)
+#   REACT_APP_API_HOST  (optional, leave empty for same-origin behind Nginx/ALB)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: aws-production-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_PREFIX: ${{ vars.ECR_PREFIX || 'parttimejob' }}
+  DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/parttimejob' }}
+
+jobs:
+  test-java:
+    name: Test ${{ matrix.service }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        service:
+          - AuthService
+          - ChatService
+          - PaymentService
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+          cache-dependency-path: Backend/${{ matrix.service }}/pom.xml
+      - name: Run Maven tests
+        run: mvn -B -f Backend/${{ matrix.service }}/pom.xml test
+
+  test-market:
+    name: Test MarketService
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: Backend/MarketService -> target
+      - name: Run Cargo tests
+        run: cargo test --locked --manifest-path Backend/MarketService/Cargo.toml
+
+  test-frontend:
+    name: Test Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: Frontend/package-lock.json
+      - name: Install dependencies
+        working-directory: Frontend
+        run: npm ci
+      - name: Run tests
+        working-directory: Frontend
+        run: npm test -- --watchAll=false --runInBand
+      - name: Build production bundle
+        working-directory: Frontend
+        env:
+          REACT_APP_API_HOST: ${{ vars.REACT_APP_API_HOST || '' }}
+        run: npm run build
+
+  build-and-push:
+    name: Build & push ${{ matrix.name }}
+    needs: [test-java, test-market, test-frontend]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: auth-service
+            dockerfile: docker/Dockerfile.auth
+            build_args: ""
+          - name: chat-service
+            dockerfile: docker/Dockerfile.chat
+            build_args: ""
+          - name: market-service
+            dockerfile: docker/Dockerfile.market
+            build_args: ""
+          - name: payment-service
+            dockerfile: docker/Dockerfile.payment
+            build_args: ""
+          - name: frontend
+            dockerfile: docker/Dockerfile.frontend
+            build_args: |
+              FRONTEND_DIR=Frontend
+              REACT_APP_API_HOST=${{ vars.REACT_APP_API_HOST || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          build-args: ${{ matrix.build_args }}
+          tags: |
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_PREFIX }}/${{ matrix.name }}:${{ github.sha }}
+            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_PREFIX }}/${{ matrix.name }}:latest
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  deploy:
+    name: Deploy to EC2 via SSM
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR (get registry URL)
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Trigger rolling update on EC2
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          PARAMS=$(jq -n \
+            --arg dir "$DEPLOY_DIR" \
+            --arg region "$AWS_REGION" \
+            --arg registry "$ECR_REGISTRY" \
+            --arg prefix "$ECR_PREFIX" \
+            --arg tag "$IMAGE_TAG" \
+            '{commands: [
+              "set -euo pipefail",
+              ("cd " + $dir),
+              "git fetch origin main && git reset --hard origin/main",
+              ("aws ecr get-login-password --region " + $region + " | docker login --username AWS --password-stdin " + $registry),
+              ("ECR_REGISTRY=" + $registry + " ECR_PREFIX=" + $prefix + " IMAGE_TAG=" + $tag + " docker compose -f docker-compose.yml -f docker-compose.prod.yml pull"),
+              ("ECR_REGISTRY=" + $registry + " ECR_PREFIX=" + $prefix + " IMAGE_TAG=" + $tag + " docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans"),
+              "for i in $(seq 1 20); do curl -fsS http://localhost/health && break || sleep 3; done",
+              "curl -fsS http://localhost/health",
+              "docker image prune -f"
+            ]}')
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$EC2_INSTANCE_ID" \
+            --document-name "AWS-RunShellScript" \
+            --comment "Deploy PartTimeJob ${IMAGE_TAG}" \
+            --parameters "$PARAMS" \
+            --query "Command.CommandId" \
+            --output text)
+
+          echo "SSM Command ID: $COMMAND_ID"
+          aws ssm wait command-executed \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID"
+
+          aws ssm get-command-invocation \
+            --command-id "$COMMAND_ID" \
+            --instance-id "$EC2_INSTANCE_ID" \
+            --query "{Status:Status,Stdout:StandardOutputContent,Stderr:StandardErrorContent}" \
+            --output json
