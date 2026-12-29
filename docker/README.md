@@ -27,8 +27,10 @@ Java images bind to `0.0.0.0` in the container; MarketService listens on
 service URLs, and public checkout/frontend URLs through the deployment
 platform's runtime environment or secret manager. They are not included in the
 images or GitHub Actions workflows. Use the service-specific `.env.example`
-files as a list of configuration variable names; do not copy local `.env`
-files into an image.
+files for local service setup. The root [`.env.devops.example`](../.env.devops.example)
+is a consolidated deployment handoff; map its namespaced database and port
+entries to the runtime variable names noted in the file. It is not a directly
+loadable environment file. Do not copy local `.env` files into an image.
 
 The frontend Nginx image serves HTTP on port 80. Terminate TLS at the AWS
 ingress/load balancer or other deployment edge, and restrict public access
