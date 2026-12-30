@@ -93,8 +93,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: [test-java, test-market, test-frontend]
     runs-on: ubuntu-latest
-    env:
-      ECR_REPOSITORY_INPUT: ${{ secrets.ECR_REPOSITORY || vars.ECR_REPOSITORY || vars.ECR_PREFIX }}
     permissions:
       contents: read
       id-token: write
@@ -130,6 +128,10 @@ jobs:
 
       - name: Resolve ECR repository
         id: ecr-target
+        env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '' }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+          ECR_REPOSITORY_INPUT: ${{ secrets.ECR_REPOSITORY || vars.ECR_REPOSITORY || vars.ECR_PREFIX }}
         run: |
           set -euo pipefail
           : "${ECR_REPOSITORY_INPUT:?Set ECR_REPOSITORY or ECR_PREFIX in GitHub Actions}"
@@ -210,6 +212,8 @@ jobs:
       - name: Resolve ECR repository
         id: ecr-target
         env:
+          AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '' }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
           ECR_REPOSITORY_INPUT: ${{ secrets.ECR_REPOSITORY || vars.ECR_REPOSITORY || vars.ECR_PREFIX }}
         run: |
           set -euo pipefail
