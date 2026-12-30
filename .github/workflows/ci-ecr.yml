@@ -368,6 +368,12 @@ jobs:
             '{
               commands: [
                 "set -eu",
+                ("dir=" + ($dir | @sh)),
+                "if ! command -v git >/dev/null 2>&1 || ! command -v docker >/dev/null 2>&1 || ! command -v aws >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update; apt-get install -y git docker.io awscli python3 curl; elif command -v dnf >/dev/null 2>&1; then dnf install -y git docker awscli-2 python3 curl; elif command -v yum >/dev/null 2>&1; then yum install -y git docker awscli python3 curl; else echo \"Unsupported OS: install git, Docker, AWS CLI, Python 3, and curl.\" >&2; exit 1; fi; fi",
+                "if ! docker compose version >/dev/null 2>&1; then arch=$(uname -m); case \"$arch\" in x86_64) compose_arch=x86_64 ;; aarch64|arm64) compose_arch=aarch64 ;; *) echo \"Unsupported CPU architecture for Docker Compose: $arch\" >&2; exit 1 ;; esac; mkdir -p /usr/local/lib/docker/cli-plugins; curl -fsSL \"https://github.com/docker/compose/releases/latest/download/docker-compose-linux-$compose_arch\" -o /usr/local/lib/docker/cli-plugins/docker-compose; chmod +x /usr/local/lib/docker/cli-plugins/docker-compose; fi",
+                "if command -v systemctl >/dev/null 2>&1; then systemctl enable --now docker; else service docker start; fi",
+                "mkdir -p \"$(dirname \"$dir\")\"",
+                ("if [ ! -d " + ($dir | @sh) + "/.git ]; then if [ -e " + ($dir | @sh) + " ] && [ -n \"$(ls -A " + ($dir | @sh) + " 2>/dev/null)\" ]; then echo \"Deployment directory exists but is not a Git checkout: $dir\" >&2; exit 1; fi; rmdir " + ($dir | @sh) + " 2>/dev/null || true; git clone https://github.com/Saran-006/PartTimeJob.git " + ($dir | @sh) + "; fi"),
                 ("cd " + ($dir | @sh)),
                 ("git fetch origin main && git checkout --detach " + ($tag | @sh)),
                 ("tmp=$(mktemp); trap '\''rm -f \"$tmp\"'\'' EXIT; aws ssm get-parameters-by-path --path " + ($parameter_prefix | @sh) + " --recursive --with-decryption --output json > \"$tmp\"; python3 docker/ssm_parameters_to_env.py \"$tmp\" .env " + ($parameter_prefix | @sh) + "; rm -f \"$tmp\"; trap - EXIT"),
@@ -388,20 +394,35 @@ jobs:
             --output text)
 
           echo "SSM command ID: $COMMAND_ID"
-          if ! aws ssm wait command-executed \
-            --command-id "$COMMAND_ID" \
-            --instance-id "$EC2_INSTANCE_ID" \
-            --max-attempts 180 \
-            --delay 5; then
-            aws ssm get-command-invocation \
+          for attempt in $(seq 1 180); do
+            if ! INVOCATION=$(aws ssm get-command-invocation \
               --command-id "$COMMAND_ID" \
               --instance-id "$EC2_INSTANCE_ID" \
-              --query "{Status:Status,Stdout:StandardOutputContent,Stderr:StandardErrorContent}" \
-              --output json
-            exit 1
-          fi
-          aws ssm get-command-invocation \
-            --command-id "$COMMAND_ID" \
-            --instance-id "$EC2_INSTANCE_ID" \
-            --query "{Status:Status,Stdout:StandardOutputContent,Stderr:StandardErrorContent}" \
-            --output json
+              --output json 2>&1); then
+              if [[ "$INVOCATION" == *InvocationDoesNotExist* ]]; then
+                sleep 5
+                continue
+              fi
+              printf '%s\n' "$INVOCATION" >&2
+              exit 1
+            fi
+
+            STATUS=$(jq -r '.Status' <<< "$INVOCATION")
+            case "$STATUS" in
+              Success)
+                jq '{Status,StandardOutputContent,StandardErrorContent}' <<< "$INVOCATION"
+                exit 0
+                ;;
+              Pending|InProgress|Delayed)
+                sleep 5
+                ;;
+              *)
+                jq '{Status,StandardOutputContent,StandardErrorContent}' <<< "$INVOCATION"
+                exit 1
+                ;;
+            esac
+          done
+
+          echo "Timed out waiting for SSM command $COMMAND_ID." >&2
+          jq '{Status,StandardOutputContent,StandardErrorContent}' <<< "$INVOCATION"
+          exit 1

@@ -123,11 +123,14 @@ they remain masked in Actions logs. The sync step validates required settings
 and writes all Compose inputs under `/parttimejob/partTime` by default; override
 this with `SSM_ENV_PARAMETER_PREFIX` if desired.
 
-The EC2 instance must be an SSM managed instance, have Docker Compose, AWS CLI,
-Python 3, and `curl` installed, have a clean checkout of this repository at
-`DEPLOY_DIR` with Git access to fetch `main`, and use an instance profile that
+The EC2 instance must be an SSM managed instance with an instance profile that
 can pull from ECR and call `ssm:GetParametersByPath` for the configured
-parameter path. The GitHub OIDC role needs ECR push, `ssm:PutParameter` and
+parameter path. On first deployment, the workflow bootstraps `git`, Docker, the
+AWS CLI, Python 3, `curl`, and Docker Compose on apt-, dnf-, or yum-based
+Linux, starts Docker, and clones this public repository into `DEPLOY_DIR`.
+Subsequent deployments fetch and check out the requested commit there. Ensure
+the instance can reach package repositories, GitHub, ECR, and the SSM endpoints.
+The GitHub OIDC role needs ECR push, `ssm:PutParameter` and
 `ssm:DeleteParameter` for that path, and SSM send-command/read-command
 permissions. Scope the parameter permissions to
 `arn:aws:ssm:<region>:<account-id>:parameter/parttimejob/partTime/*`. Grant KMS
@@ -136,3 +139,7 @@ SSM key. Its trust policy must allow the `main` branch
 subject for image publishing and the `partTime` environment subject for
 deployment. Restrict the GitHub `partTime` environment to the `main` branch
 and configure approval protection if desired.
+
+The workflow polls the SSM command for up to 15 minutes and prints its final
+status and output. The target instance must be Running and Online in Systems
+Manager before deployment.
