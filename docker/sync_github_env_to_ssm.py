@@ -117,31 +117,41 @@ def main() -> None:
                 text=True,
             )
             if result.returncode and "ParameterNotFound" not in result.stderr:
-                result.check_returncode()
+                raise SystemExit(
+                    f"AWS SSM DeleteParameter failed for {parameter_name}: "
+                    f"{result.stderr.strip()}"
+                )
             removed += 1
             continue
 
         with tempfile.NamedTemporaryFile() as value_file:
             value_file.write(value.encode("utf-8"))
             value_file.flush()
-            subprocess.run(
-                [
-                    "aws",
-                    "ssm",
-                    "put-parameter",
-                    "--name",
-                    parameter_name,
-                    "--type",
-                    "SecureString",
-                    "--overwrite",
-                    "--value",
-                    f"file://{Path(value_file.name).as_posix()}",
-                    "--output",
-                    "json",
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-            )
+            try:
+                subprocess.run(
+                    [
+                        "aws",
+                        "ssm",
+                        "put-parameter",
+                        "--name",
+                        parameter_name,
+                        "--type",
+                        "SecureString",
+                        "--overwrite",
+                        "--value",
+                        f"file://{Path(value_file.name).as_posix()}",
+                        "--output",
+                        "json",
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                )
+            except subprocess.CalledProcessError:
+                raise SystemExit(
+                    f"AWS SSM PutParameter failed for {parameter_name}; "
+                    "check the AWS CLI error and the role's ssm:PutParameter "
+                    "permission for this parameter path."
+                ) from None
         stored += 1
 
     print(

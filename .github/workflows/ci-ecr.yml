@@ -258,36 +258,36 @@ jobs:
 
       - name: Sync GitHub environment to SSM Parameter Store
         env:
-          AUTH_DB_URL: ${{ secrets.AUTH_DB_URL || vars.AUTH_DB_URL || '' }}
+          AUTH_DB_URL: ${{ secrets.AUTH_DB_URL || '' }}
           AUTH_DB_USERNAME: ${{ secrets.AUTH_DB_USERNAME || vars.AUTH_DB_USERNAME || '' }}
-          AUTH_DB_PASSWORD: ${{ secrets.AUTH_DB_PASSWORD || vars.AUTH_DB_PASSWORD || '' }}
-          JWT_SECRET: ${{ secrets.JWT_SECRET || vars.JWT_SECRET || '' }}
+          AUTH_DB_PASSWORD: ${{ secrets.AUTH_DB_PASSWORD || '' }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET || '' }}
           AUTH_SERVER_ADDRESS: ${{ secrets.AUTH_SERVER_ADDRESS || vars.AUTH_SERVER_ADDRESS || '' }}
           AUTH_SERVER_PORT: ${{ secrets.AUTH_SERVER_PORT || vars.AUTH_SERVER_PORT || '' }}
           AUTH_GRPC_PORT: ${{ secrets.AUTH_GRPC_PORT || vars.AUTH_GRPC_PORT || '' }}
           AUTH_SQL_INIT_MODE: ${{ secrets.AUTH_SQL_INIT_MODE || vars.AUTH_SQL_INIT_MODE || '' }}
-          CHAT_DB_URL: ${{ secrets.CHAT_DB_URL || vars.CHAT_DB_URL || '' }}
+          CHAT_DB_URL: ${{ secrets.CHAT_DB_URL || '' }}
           CHAT_DB_USERNAME: ${{ secrets.CHAT_DB_USERNAME || vars.CHAT_DB_USERNAME || '' }}
-          CHAT_DB_PASSWORD: ${{ secrets.CHAT_DB_PASSWORD || vars.CHAT_DB_PASSWORD || '' }}
-          CHAT_INTERNAL_TOKEN: ${{ secrets.CHAT_INTERNAL_TOKEN || vars.CHAT_INTERNAL_TOKEN || '' }}
+          CHAT_DB_PASSWORD: ${{ secrets.CHAT_DB_PASSWORD || '' }}
+          CHAT_INTERNAL_TOKEN: ${{ secrets.CHAT_INTERNAL_TOKEN || '' }}
           CHAT_GATEWAY_GRPC_ADDRESS: ${{ secrets.CHAT_GATEWAY_GRPC_ADDRESS || vars.CHAT_GATEWAY_GRPC_ADDRESS || '' }}
           CHAT_SERVER_ADDRESS: ${{ secrets.CHAT_SERVER_ADDRESS || vars.CHAT_SERVER_ADDRESS || '' }}
           CHAT_SERVER_PORT: ${{ secrets.CHAT_SERVER_PORT || vars.CHAT_SERVER_PORT || '' }}
           CHAT_GRPC_PORT: ${{ secrets.CHAT_GRPC_PORT || vars.CHAT_GRPC_PORT || '' }}
           CHAT_REPORT_ADMIN_USER_IDS: ${{ secrets.CHAT_REPORT_ADMIN_USER_IDS || vars.CHAT_REPORT_ADMIN_USER_IDS || '' }}
           CHAT_SQL_INIT_MODE: ${{ secrets.CHAT_SQL_INIT_MODE || vars.CHAT_SQL_INIT_MODE || '' }}
-          MARKET_DATABASE_URL: ${{ secrets.MARKET_DATABASE_URL || vars.MARKET_DATABASE_URL || '' }}
-          MARKET_GATEWAY_SECRET: ${{ secrets.MARKET_GATEWAY_SECRET || vars.MARKET_GATEWAY_SECRET || '' }}
-          PAYMENT_SERVICE_SECRET: ${{ secrets.PAYMENT_SERVICE_SECRET || vars.PAYMENT_SERVICE_SECRET || '' }}
+          MARKET_DATABASE_URL: ${{ secrets.MARKET_DATABASE_URL || '' }}
+          MARKET_GATEWAY_SECRET: ${{ secrets.MARKET_GATEWAY_SECRET || '' }}
+          PAYMENT_SERVICE_SECRET: ${{ secrets.PAYMENT_SERVICE_SECRET || '' }}
           MARKET_GATEWAY_GRPC_ADDRESS: ${{ secrets.MARKET_GATEWAY_GRPC_ADDRESS || vars.MARKET_GATEWAY_GRPC_ADDRESS || '' }}
           MARKET_APP_ADDRESS: ${{ secrets.MARKET_APP_ADDRESS || vars.MARKET_APP_ADDRESS || '' }}
           MARKET_GRPC_ADDRESS: ${{ secrets.MARKET_GRPC_ADDRESS || vars.MARKET_GRPC_ADDRESS || '' }}
           MARKET_HTTP_PORT: ${{ secrets.MARKET_HTTP_PORT || vars.MARKET_HTTP_PORT || '' }}
           MARKET_GRPC_PORT: ${{ secrets.MARKET_GRPC_PORT || vars.MARKET_GRPC_PORT || '' }}
           MARKET_RUST_LOG: ${{ secrets.MARKET_RUST_LOG || vars.MARKET_RUST_LOG || '' }}
-          PAYMENT_DATABASE_URL: ${{ secrets.PAYMENT_DATABASE_URL || vars.PAYMENT_DATABASE_URL || '' }}
+          PAYMENT_DATABASE_URL: ${{ secrets.PAYMENT_DATABASE_URL || '' }}
           PAYMENT_DB_USERNAME: ${{ secrets.PAYMENT_DB_USERNAME || vars.PAYMENT_DB_USERNAME || '' }}
-          PAYMENT_DB_PASSWORD: ${{ secrets.PAYMENT_DB_PASSWORD || vars.PAYMENT_DB_PASSWORD || '' }}
+          PAYMENT_DB_PASSWORD: ${{ secrets.PAYMENT_DB_PASSWORD || '' }}
           PAYMENT_GATEWAY_GRPC_ADDRESS: ${{ secrets.PAYMENT_GATEWAY_GRPC_ADDRESS || vars.PAYMENT_GATEWAY_GRPC_ADDRESS || '' }}
           PAYMENT_GRPC_PORT: ${{ secrets.PAYMENT_GRPC_PORT || vars.PAYMENT_GRPC_PORT || '' }}
           PAYMENT_PORT: ${{ secrets.PAYMENT_PORT || vars.PAYMENT_PORT || '' }}
@@ -295,8 +295,8 @@ jobs:
           PAYMENT_CHECKOUT_BASE_URL: ${{ secrets.PAYMENT_CHECKOUT_BASE_URL || vars.PAYMENT_CHECKOUT_BASE_URL || '' }}
           PAYMENT_FRONTEND_URL: ${{ secrets.PAYMENT_FRONTEND_URL || vars.PAYMENT_FRONTEND_URL || '' }}
           PAYMENT_FRONTEND_ORIGINS: ${{ secrets.PAYMENT_FRONTEND_ORIGINS || vars.PAYMENT_FRONTEND_ORIGINS || '' }}
-          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY || vars.STRIPE_SECRET_KEY || '' }}
-          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET || vars.STRIPE_WEBHOOK_SECRET || '' }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY || '' }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET || '' }}
           PAYMENT_SQL_INIT_MODE: ${{ secrets.PAYMENT_SQL_INIT_MODE || vars.PAYMENT_SQL_INIT_MODE || '' }}
           FRONTEND_REACT_APP_API_HOST: ${{ secrets.FRONTEND_REACT_APP_API_HOST || vars.FRONTEND_REACT_APP_API_HOST || '' }}
           AUTH_SERVICE_UPSTREAM: ${{ secrets.AUTH_SERVICE_UPSTREAM || vars.AUTH_SERVICE_UPSTREAM || '' }}

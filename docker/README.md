@@ -110,13 +110,18 @@ URI, the workflow uses its region for image pushes/pulls; if the ECR account
 differs from the assumed role's account, grant that role cross-account access
 in the ECR repository policy. All five images share that repository and use
 service-specific tags such as `<commit-sha>-auth-service` and
-`frontend-latest`. Configure the application environment values as GitHub
-Actions secrets (sensitive values) and variables (non-sensitive settings) at
-repository scope or on the `partTime` environment. Since the deploy job uses
-the `partTime` environment, secrets scoped only to another environment are
-not available to it. The sync step validates required settings and writes all
-Compose inputs under `/parttimejob/partTime` by default; override this with
-`SSM_ENV_PARAMETER_PREFIX` if desired.
+`frontend-latest`. Configure sensitive values as GitHub Actions **secrets**,
+not variables: `AUTH_DB_URL`, `AUTH_DB_PASSWORD`, `JWT_SECRET`, `CHAT_DB_URL`,
+`CHAT_DB_PASSWORD`, `CHAT_INTERNAL_TOKEN`, `MARKET_DATABASE_URL`,
+`MARKET_GATEWAY_SECRET`, `PAYMENT_SERVICE_SECRET`, `PAYMENT_DATABASE_URL`,
+`PAYMENT_DB_PASSWORD`, `STRIPE_SECRET_KEY`, and `STRIPE_WEBHOOK_SECRET`.
+Configure non-sensitive settings as GitHub Actions variables. Put them at
+repository scope or on the `partTime` environment. The deploy job uses the
+`partTime` environment; values scoped only to another environment are not
+available to it. Sensitive values are read only from the `secrets` context so
+they remain masked in Actions logs. The sync step validates required settings
+and writes all Compose inputs under `/parttimejob/partTime` by default; override
+this with `SSM_ENV_PARAMETER_PREFIX` if desired.
 
 The EC2 instance must be an SSM managed instance, have Docker Compose, AWS CLI,
 Python 3, and `curl` installed, have a clean checkout of this repository at
@@ -124,8 +129,10 @@ Python 3, and `curl` installed, have a clean checkout of this repository at
 can pull from ECR and call `ssm:GetParametersByPath` for the configured
 parameter path. The GitHub OIDC role needs ECR push, `ssm:PutParameter` and
 `ssm:DeleteParameter` for that path, and SSM send-command/read-command
-permissions. Grant KMS permissions as needed if using a customer-managed key
-instead of the default SSM key. Its trust policy must allow the `main` branch
+permissions. Scope the parameter permissions to
+`arn:aws:ssm:<region>:<account-id>:parameter/parttimejob/partTime/*`. Grant KMS
+permissions as needed if using a customer-managed key instead of the default
+SSM key. Its trust policy must allow the `main` branch
 subject for image publishing and the `partTime` environment subject for
 deployment. Restrict the GitHub `partTime` environment to the `main` branch
 and configure approval protection if desired.
