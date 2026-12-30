@@ -21,12 +21,12 @@ the services' `schema.sql` files. MarketService continues to apply its versioned
 migrations.
 
 The root `.env` contains live credentials in plaintext and is excluded from Git
-and Docker build contexts. Do not commit or email it. For the EC2 deployment,
-store the production Compose variables as a dotenv-formatted `SecretString` in
-AWS Secrets Manager. The deployment workflow retrieves it on the EC2 host and
-writes it as a mode-600 `.env`; secret values do not pass through GitHub Actions.
-The EC2 instance profile needs `secretsmanager:GetSecretValue` (and
-`kms:Decrypt` when using a customer-managed key).
+and Docker build contexts. Do not commit or email it. For EC2 deployment, the
+workflow syncs the configured GitHub Actions environment values to AWS Systems
+Manager Parameter Store as individual standard `SecureString` parameters. EC2
+retrieves them by path and writes a mode-600 `.env` before starting Compose; the
+secret values are not embedded in SSM Run Command payloads. There is no Secrets
+Manager ARN to configure.
 
 Use `docker compose down` to stop the stack. The Docker Compose configuration
 does not start a local database; service database URLs in `.env` point to the
@@ -64,7 +64,8 @@ through Nginx.
 
 Java images bind to `0.0.0.0` in their containers. PaymentService receives
 `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` from the root `.env` locally;
-in AWS, store both in AWS Secrets Manager. Configure Stripe to send the
+in AWS, configure both as GitHub Actions secrets so the deployment can sync
+them to Parameter Store. Configure Stripe to send the
 `checkout.session.completed`, `checkout.session.expired`, and
 `checkout.session.async_payment_failed` events to
 `https://<public-frontend-host>/webhooks/stripe`. The frontend Nginx proxy
@@ -100,7 +101,7 @@ Manager. It uses `compose.yaml` plus `docker-compose.prod.yml`; the production
 gateway is the `nginx` Compose service and pulls the ECR `frontend` image.
 
 Set the GitHub Actions variables `AWS_REGION`, `AWS_ACCOUNT_ID`, `AWS_ROLE_ARN`,
-`EC2_INSTANCE_ID`, and `DEPLOY_ENV_SECRET_ARN`; `DEPLOY_DIR` is optional.
+and `EC2_INSTANCE_ID`; `DEPLOY_DIR` and `SSM_ENV_PARAMETER_PREFIX` are optional.
 Configure `ECR_REPOSITORY` as a GitHub Actions secret containing the full ECR
 repository URI, or use `ECR_PREFIX` as a variable containing only the repository
 name. `AWS_ACCOUNT_ID` must match the account in a full ECR URI and is used to
@@ -109,12 +110,22 @@ URI, the workflow uses its region for image pushes/pulls; if the ECR account
 differs from the assumed role's account, grant that role cross-account access
 in the ECR repository policy. All five images share that repository and use
 service-specific tags such as `<commit-sha>-auth-service` and
-`frontend-latest`. The EC2 instance must be an SSM managed instance, have Docker
-Compose and `curl` installed, have a clean checkout of this repository at
+`frontend-latest`. Configure the application environment values as GitHub
+Actions secrets (sensitive values) and variables (non-sensitive settings) at
+repository scope or on the `partTime` environment. Since the deploy job uses
+the `partTime` environment, secrets scoped only to another environment are
+not available to it. The sync step validates required settings and writes all
+Compose inputs under `/parttimejob/production` by default; override this with
+`SSM_ENV_PARAMETER_PREFIX` if desired.
+
+The EC2 instance must be an SSM managed instance, have Docker Compose, AWS CLI,
+Python 3, and `curl` installed, have a clean checkout of this repository at
 `DEPLOY_DIR` with Git access to fetch `main`, and use an instance profile that
-can pull from ECR and read the named Secrets Manager secret. The GitHub OIDC
-role needs ECR push and SSM send-command/read-command permissions. Its trust
-policy must allow the `main` branch subject for image publishing and the
-`production` environment subject for deployment. Restrict the GitHub
-`production` environment to the `main` branch and configure approval
-protection if desired.
+can pull from ECR and call `ssm:GetParametersByPath` for the configured
+parameter path. The GitHub OIDC role needs ECR push, `ssm:PutParameter` and
+`ssm:DeleteParameter` for that path, and SSM send-command/read-command
+permissions. Grant KMS permissions as needed if using a customer-managed key
+instead of the default SSM key. Its trust policy must allow the `main` branch
+subject for image publishing and the `partTime` environment subject for
+deployment. Restrict the GitHub `partTime` environment to the `main` branch
+and configure approval protection if desired.

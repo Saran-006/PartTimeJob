@@ -11,7 +11,7 @@ name: CI, Push to ECR, and Deploy to AWS
 #   ECR_REPOSITORY      ECR repository URI (secret) or repository name
 #   ECR_PREFIX          legacy repository-name variable
 #   DEPLOY_DIR          (optional, defaults to /opt/parttimejob)
-#   DEPLOY_ENV_SECRET_ARN Secrets Manager ARN containing the production dotenv file
+#   SSM_ENV_PARAMETER_PREFIX (optional, defaults to /parttimejob/production)
 #   REACT_APP_API_HOST  (optional, leave empty for same-origin behind Nginx/ALB)
 
 on:
@@ -31,6 +31,7 @@ env:
   AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
   AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '' }}
   DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/parttimejob' }}
+  SSM_ENV_PARAMETER_PREFIX: ${{ vars.SSM_ENV_PARAMETER_PREFIX || '/parttimejob/production' }}
 
 jobs:
   test-java:
@@ -198,7 +199,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: build-and-push-ecr
     runs-on: ubuntu-latest
-    environment: production
+    environment: partTime
+    env:
+      SSM_ENV_PARAMETER_PREFIX: ${{ vars.SSM_ENV_PARAMETER_PREFIX || '/parttimejob/production' }}
     permissions:
       contents: read
       id-token: write
@@ -251,31 +254,82 @@ jobs:
           echo "region=$ecr_region" >> "$GITHUB_OUTPUT"
           echo "repository=$repository" >> "$GITHUB_OUTPUT"
 
+      - name: Sync GitHub environment to SSM Parameter Store
+        env:
+          AUTH_DB_URL: ${{ secrets.AUTH_DB_URL || vars.AUTH_DB_URL || '' }}
+          AUTH_DB_USERNAME: ${{ secrets.AUTH_DB_USERNAME || vars.AUTH_DB_USERNAME || '' }}
+          AUTH_DB_PASSWORD: ${{ secrets.AUTH_DB_PASSWORD || vars.AUTH_DB_PASSWORD || '' }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET || vars.JWT_SECRET || '' }}
+          AUTH_SERVER_ADDRESS: ${{ secrets.AUTH_SERVER_ADDRESS || vars.AUTH_SERVER_ADDRESS || '' }}
+          AUTH_SERVER_PORT: ${{ secrets.AUTH_SERVER_PORT || vars.AUTH_SERVER_PORT || '' }}
+          AUTH_GRPC_PORT: ${{ secrets.AUTH_GRPC_PORT || vars.AUTH_GRPC_PORT || '' }}
+          AUTH_SQL_INIT_MODE: ${{ secrets.AUTH_SQL_INIT_MODE || vars.AUTH_SQL_INIT_MODE || '' }}
+          CHAT_DB_URL: ${{ secrets.CHAT_DB_URL || vars.CHAT_DB_URL || '' }}
+          CHAT_DB_USERNAME: ${{ secrets.CHAT_DB_USERNAME || vars.CHAT_DB_USERNAME || '' }}
+          CHAT_DB_PASSWORD: ${{ secrets.CHAT_DB_PASSWORD || vars.CHAT_DB_PASSWORD || '' }}
+          CHAT_INTERNAL_TOKEN: ${{ secrets.CHAT_INTERNAL_TOKEN || vars.CHAT_INTERNAL_TOKEN || '' }}
+          CHAT_GATEWAY_GRPC_ADDRESS: ${{ secrets.CHAT_GATEWAY_GRPC_ADDRESS || vars.CHAT_GATEWAY_GRPC_ADDRESS || '' }}
+          CHAT_SERVER_ADDRESS: ${{ secrets.CHAT_SERVER_ADDRESS || vars.CHAT_SERVER_ADDRESS || '' }}
+          CHAT_SERVER_PORT: ${{ secrets.CHAT_SERVER_PORT || vars.CHAT_SERVER_PORT || '' }}
+          CHAT_GRPC_PORT: ${{ secrets.CHAT_GRPC_PORT || vars.CHAT_GRPC_PORT || '' }}
+          CHAT_REPORT_ADMIN_USER_IDS: ${{ secrets.CHAT_REPORT_ADMIN_USER_IDS || vars.CHAT_REPORT_ADMIN_USER_IDS || '' }}
+          CHAT_SQL_INIT_MODE: ${{ secrets.CHAT_SQL_INIT_MODE || vars.CHAT_SQL_INIT_MODE || '' }}
+          MARKET_DATABASE_URL: ${{ secrets.MARKET_DATABASE_URL || vars.MARKET_DATABASE_URL || '' }}
+          MARKET_GATEWAY_SECRET: ${{ secrets.MARKET_GATEWAY_SECRET || vars.MARKET_GATEWAY_SECRET || '' }}
+          PAYMENT_SERVICE_SECRET: ${{ secrets.PAYMENT_SERVICE_SECRET || vars.PAYMENT_SERVICE_SECRET || '' }}
+          MARKET_GATEWAY_GRPC_ADDRESS: ${{ secrets.MARKET_GATEWAY_GRPC_ADDRESS || vars.MARKET_GATEWAY_GRPC_ADDRESS || '' }}
+          MARKET_APP_ADDRESS: ${{ secrets.MARKET_APP_ADDRESS || vars.MARKET_APP_ADDRESS || '' }}
+          MARKET_GRPC_ADDRESS: ${{ secrets.MARKET_GRPC_ADDRESS || vars.MARKET_GRPC_ADDRESS || '' }}
+          MARKET_HTTP_PORT: ${{ secrets.MARKET_HTTP_PORT || vars.MARKET_HTTP_PORT || '' }}
+          MARKET_GRPC_PORT: ${{ secrets.MARKET_GRPC_PORT || vars.MARKET_GRPC_PORT || '' }}
+          MARKET_RUST_LOG: ${{ secrets.MARKET_RUST_LOG || vars.MARKET_RUST_LOG || '' }}
+          PAYMENT_DATABASE_URL: ${{ secrets.PAYMENT_DATABASE_URL || vars.PAYMENT_DATABASE_URL || '' }}
+          PAYMENT_DB_USERNAME: ${{ secrets.PAYMENT_DB_USERNAME || vars.PAYMENT_DB_USERNAME || '' }}
+          PAYMENT_DB_PASSWORD: ${{ secrets.PAYMENT_DB_PASSWORD || vars.PAYMENT_DB_PASSWORD || '' }}
+          PAYMENT_GATEWAY_GRPC_ADDRESS: ${{ secrets.PAYMENT_GATEWAY_GRPC_ADDRESS || vars.PAYMENT_GATEWAY_GRPC_ADDRESS || '' }}
+          PAYMENT_GRPC_PORT: ${{ secrets.PAYMENT_GRPC_PORT || vars.PAYMENT_GRPC_PORT || '' }}
+          PAYMENT_PORT: ${{ secrets.PAYMENT_PORT || vars.PAYMENT_PORT || '' }}
+          PAYMENT_SERVER_ADDRESS: ${{ secrets.PAYMENT_SERVER_ADDRESS || vars.PAYMENT_SERVER_ADDRESS || '' }}
+          PAYMENT_CHECKOUT_BASE_URL: ${{ secrets.PAYMENT_CHECKOUT_BASE_URL || vars.PAYMENT_CHECKOUT_BASE_URL || '' }}
+          PAYMENT_FRONTEND_URL: ${{ secrets.PAYMENT_FRONTEND_URL || vars.PAYMENT_FRONTEND_URL || '' }}
+          PAYMENT_FRONTEND_ORIGINS: ${{ secrets.PAYMENT_FRONTEND_ORIGINS || vars.PAYMENT_FRONTEND_ORIGINS || '' }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY || vars.STRIPE_SECRET_KEY || '' }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET || vars.STRIPE_WEBHOOK_SECRET || '' }}
+          PAYMENT_SQL_INIT_MODE: ${{ secrets.PAYMENT_SQL_INIT_MODE || vars.PAYMENT_SQL_INIT_MODE || '' }}
+          FRONTEND_REACT_APP_API_HOST: ${{ secrets.FRONTEND_REACT_APP_API_HOST || vars.FRONTEND_REACT_APP_API_HOST || '' }}
+          AUTH_SERVICE_UPSTREAM: ${{ secrets.AUTH_SERVICE_UPSTREAM || vars.AUTH_SERVICE_UPSTREAM || '' }}
+          MARKET_SERVICE_UPSTREAM: ${{ secrets.MARKET_SERVICE_UPSTREAM || vars.MARKET_SERVICE_UPSTREAM || '' }}
+          PAYMENT_SERVICE_UPSTREAM: ${{ secrets.PAYMENT_SERVICE_UPSTREAM || vars.PAYMENT_SERVICE_UPSTREAM || '' }}
+          CHAT_SERVICE_UPSTREAM: ${{ secrets.CHAT_SERVICE_UPSTREAM || vars.CHAT_SERVICE_UPSTREAM || '' }}
+          AUTH_GRPC_UPSTREAM: ${{ secrets.AUTH_GRPC_UPSTREAM || vars.AUTH_GRPC_UPSTREAM || '' }}
+          MARKET_GRPC_UPSTREAM: ${{ secrets.MARKET_GRPC_UPSTREAM || vars.MARKET_GRPC_UPSTREAM || '' }}
+          PAYMENT_GRPC_UPSTREAM: ${{ secrets.PAYMENT_GRPC_UPSTREAM || vars.PAYMENT_GRPC_UPSTREAM || '' }}
+          CHAT_GRPC_UPSTREAM: ${{ secrets.CHAT_GRPC_UPSTREAM || vars.CHAT_GRPC_UPSTREAM || '' }}
+        run: python3 docker/sync_github_env_to_ssm.py "$SSM_ENV_PARAMETER_PREFIX"
+
       - name: Deploy exact commit through SSM
         env:
           ECR_REGISTRY: ${{ steps.ecr-target.outputs.registry }}
           ECR_REGION: ${{ steps.ecr-target.outputs.region }}
           ECR_REPOSITORY_NAME: ${{ steps.ecr-target.outputs.repository }}
           EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
-          DEPLOY_ENV_SECRET_ARN: ${{ vars.DEPLOY_ENV_SECRET_ARN }}
         run: |
           set -euo pipefail
           : "${EC2_INSTANCE_ID:?Set EC2_INSTANCE_ID in GitHub Actions variables}"
-          : "${DEPLOY_ENV_SECRET_ARN:?Set DEPLOY_ENV_SECRET_ARN in GitHub Actions variables}"
 
           PARAMS=$(jq -n \
             --arg dir "$DEPLOY_DIR" \
+            --arg parameter_prefix "$SSM_ENV_PARAMETER_PREFIX" \
             --arg ecr_region "$ECR_REGION" \
             --arg registry "$ECR_REGISTRY" \
             --arg repository "$ECR_REPOSITORY_NAME" \
             --arg tag "$GITHUB_SHA" \
-            --arg secret_arn "$DEPLOY_ENV_SECRET_ARN" \
             '{
               commands: [
                 "set -eu",
                 ("cd " + ($dir | @sh)),
                 ("git fetch origin main && git checkout --detach " + ($tag | @sh)),
-                ("tmp=$(mktemp " + ($dir + "/.env.XXXXXX" | @sh) + "); trap '\''rm -f \"$tmp\"'\'' EXIT; aws secretsmanager get-secret-value --secret-id " + ($secret_arn | @sh) + " --query SecretString --output text > \"$tmp\"; chmod 600 \"$tmp\"; mv \"$tmp\" " + ($dir + "/.env" | @sh) + "; trap - EXIT"),
+                ("tmp=$(mktemp); trap '\''rm -f \"$tmp\"'\'' EXIT; aws ssm get-parameters-by-path --path " + ($parameter_prefix | @sh) + " --recursive --with-decryption --output json > \"$tmp\"; python3 docker/ssm_parameters_to_env.py \"$tmp\" .env " + ($parameter_prefix | @sh) + "; rm -f \"$tmp\"; trap - EXIT"),
                 ("login_password=$(aws ecr get-login-password --region " + ($ecr_region | @sh) + "); printf '%s\\n' \"$login_password\" | docker login --username AWS --password-stdin " + ($registry | @sh) + "; unset login_password"),
                 ("export ECR_REGISTRY=" + ($registry | @sh) + " ECR_REPOSITORY=" + ($repository | @sh) + " IMAGE_TAG=" + ($tag | @sh) + " FRONTEND_BIND_ADDRESS=0.0.0.0; docker compose -f compose.yaml -f docker-compose.prod.yml pull"),
                 ("export ECR_REGISTRY=" + ($registry | @sh) + " ECR_REPOSITORY=" + ($repository | @sh) + " IMAGE_TAG=" + ($tag | @sh) + " FRONTEND_BIND_ADDRESS=0.0.0.0; docker compose -f compose.yaml -f docker-compose.prod.yml up -d --remove-orphans"),
