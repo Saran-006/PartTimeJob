@@ -5,6 +5,7 @@ name: CI, Push to ECR, and Deploy to AWS
 #
 # Required GitHub repository variables (Settings -> Secrets and variables -> Actions -> Variables):
 #   AWS_REGION          ap-south-1
+#   AWS_ACCOUNT_ID      AWS account ID containing the ECR repository
 #   AWS_ROLE_ARN        GitHub Actions OIDC role ARN
 #   EC2_INSTANCE_ID     production EC2 instance managed by SSM
 #   ECR_REPOSITORY      ECR repository URI (secret) or repository name
@@ -28,6 +29,7 @@ permissions:
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
+  AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '' }}
   DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/parttimejob' }}
 
 jobs:
@@ -133,14 +135,26 @@ jobs:
           : "${ECR_REPOSITORY_INPUT:?Set ECR_REPOSITORY or ECR_PREFIX in GitHub Actions}"
 
           if [[ "$ECR_REPOSITORY_INPUT" =~ ^([0-9]{12})\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com/(.+)$ ]]; then
-            registry="${BASH_REMATCH[1]}.dkr.ecr.${BASH_REMATCH[2]}.amazonaws.com"
+            uri_account_id="${BASH_REMATCH[1]}"
             ecr_region="${BASH_REMATCH[2]}"
             repository="${BASH_REMATCH[3]}"
+            if [[ -n "$AWS_ACCOUNT_ID" && "$AWS_ACCOUNT_ID" != "$uri_account_id" ]]; then
+              echo "AWS_ACCOUNT_ID does not match the account in ECR_REPOSITORY."
+              exit 1
+            fi
+            account_id="${AWS_ACCOUNT_ID:-$uri_account_id}"
+            registry="${account_id}.dkr.ecr.${ecr_region}.amazonaws.com"
           else
-            account_id="$(aws sts get-caller-identity --query Account --output text)"
+            : "${AWS_ACCOUNT_ID:?Set AWS_ACCOUNT_ID in GitHub Actions when ECR_REPOSITORY is a name}"
+            account_id="$AWS_ACCOUNT_ID"
             registry="${account_id}.dkr.ecr.${AWS_REGION}.amazonaws.com"
             ecr_region="$AWS_REGION"
             repository="$ECR_REPOSITORY_INPUT"
+          fi
+
+          if [[ ! "$account_id" =~ ^[0-9]{12}$ ]]; then
+            echo "AWS_ACCOUNT_ID must contain exactly 12 digits."
+            exit 1
           fi
 
           if [[ -z "$repository" || "$repository" == *:* ]]; then
@@ -202,14 +216,26 @@ jobs:
           : "${ECR_REPOSITORY_INPUT:?Set ECR_REPOSITORY or ECR_PREFIX in GitHub Actions}"
 
           if [[ "$ECR_REPOSITORY_INPUT" =~ ^([0-9]{12})\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com/(.+)$ ]]; then
-            registry="${BASH_REMATCH[1]}.dkr.ecr.${BASH_REMATCH[2]}.amazonaws.com"
+            uri_account_id="${BASH_REMATCH[1]}"
             ecr_region="${BASH_REMATCH[2]}"
             repository="${BASH_REMATCH[3]}"
+            if [[ -n "$AWS_ACCOUNT_ID" && "$AWS_ACCOUNT_ID" != "$uri_account_id" ]]; then
+              echo "AWS_ACCOUNT_ID does not match the account in ECR_REPOSITORY."
+              exit 1
+            fi
+            account_id="${AWS_ACCOUNT_ID:-$uri_account_id}"
+            registry="${account_id}.dkr.ecr.${ecr_region}.amazonaws.com"
           else
-            account_id="$(aws sts get-caller-identity --query Account --output text)"
+            : "${AWS_ACCOUNT_ID:?Set AWS_ACCOUNT_ID in GitHub Actions when ECR_REPOSITORY is a name}"
+            account_id="$AWS_ACCOUNT_ID"
             registry="${account_id}.dkr.ecr.${AWS_REGION}.amazonaws.com"
             ecr_region="$AWS_REGION"
             repository="$ECR_REPOSITORY_INPUT"
+          fi
+
+          if [[ ! "$account_id" =~ ^[0-9]{12}$ ]]; then
+            echo "AWS_ACCOUNT_ID must contain exactly 12 digits."
+            exit 1
           fi
 
           if [[ -z "$repository" || "$repository" == *:* ]]; then
