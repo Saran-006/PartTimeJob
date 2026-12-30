@@ -1,25 +1,26 @@
 # Production overlay for pulling pre-built images from Amazon ECR.
 # Usage:
-#   ECR_REGISTRY=<account-id>.dkr.ecr.<region>.amazonaws.com IMAGE_TAG=<sha> \
-#     docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --remove-orphans
+#   ECR_REGISTRY=<account-id>.dkr.ecr.<region>.amazonaws.com ECR_REPOSITORY=<repository> IMAGE_TAG=<sha> \
+#   FRONTEND_BIND_ADDRESS=0.0.0.0 \
+#     docker compose -f compose.yaml -f docker-compose.prod.yml up -d --remove-orphans
 
 services:
   auth-service:
-    image: ${ECR_REGISTRY}/${ECR_PREFIX:-parttimejob}/auth-service:${IMAGE_TAG:-latest}
+    image: ${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG:-latest}-auth-service
     pull_policy: always
 
   market-service:
-    image: ${ECR_REGISTRY}/${ECR_PREFIX:-parttimejob}/market-service:${IMAGE_TAG:-latest}
+    image: ${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG:-latest}-market-service
     pull_policy: always
 
   payment-service:
-    image: ${ECR_REGISTRY}/${ECR_PREFIX:-parttimejob}/payment-service:${IMAGE_TAG:-latest}
+    image: ${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG:-latest}-payment-service
     pull_policy: always
 
   chat-service:
-    image: ${ECR_REGISTRY}/${ECR_PREFIX:-parttimejob}/chat-service:${IMAGE_TAG:-latest}
+    image: ${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG:-latest}-chat-service
     pull_policy: always
 
-  frontend:
-    image: ${ECR_REGISTRY}/${ECR_PREFIX:-parttimejob}/frontend:${IMAGE_TAG:-latest}
+  nginx:
+    image: ${ECR_REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG:-latest}-frontend
     pull_policy: always

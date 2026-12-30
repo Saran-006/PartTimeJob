@@ -103,9 +103,13 @@ services:
       PAYMENT_GRPC_UPSTREAM: "${PAYMENT_GRPC_UPSTREAM:-payment-service:9083}"
       CHAT_GRPC_UPSTREAM: "${CHAT_GRPC_UPSTREAM:-chat-service:9084}"
     depends_on:
-      - auth-service
-      - market-service
-      - payment-service
-      - chat-service
+      auth-service:
+        condition: service_healthy
+      market-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+      chat-service:
+        condition: service_healthy
     ports:
-      - "127.0.0.1:80:80"
+      - "${FRONTEND_BIND_ADDRESS:-127.0.0.1}:80:80"

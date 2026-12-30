@@ -21,9 +21,12 @@ the services' `schema.sql` files. MarketService continues to apply its versioned
 migrations.
 
 The root `.env` contains live credentials in plaintext and is excluded from Git
-and Docker build contexts. Do not commit or email it. For AWS, store secrets in
-AWS Secrets Manager and map the same shared values into the corresponding
-service task definitions.
+and Docker build contexts. Do not commit or email it. For the EC2 deployment,
+store the production Compose variables as a dotenv-formatted `SecretString` in
+AWS Secrets Manager. The deployment workflow retrieves it on the EC2 host and
+writes it as a mode-600 `.env`; secret values do not pass through GitHub Actions.
+The EC2 instance profile needs `secretsmanager:GetSecretValue` (and
+`kms:Decrypt` when using a customer-managed key).
 
 Use `docker compose down` to stop the stack. The Docker Compose configuration
 does not start a local database; service database URLs in `.env` point to the
@@ -71,6 +74,9 @@ The frontend Nginx image serves HTTP on port 80. Terminate TLS at the AWS
 ingress/load balancer or other deployment edge, and restrict public access
 using that platform's network controls. The Compose stack publishes only the
 frontend port; backend REST and gRPC ports stay on the private Compose network.
+Locally, the frontend port binds to loopback. For AWS, set
+`FRONTEND_BIND_ADDRESS=0.0.0.0` (as the deployment workflow does), and allow
+inbound port 80 only from the TLS edge/load balancer security group.
 Allow inbound traffic only to the TLS edge (and the frontend port when serving
 HTTP directly). Do not expose backend ports or the gRPC gateway to the internet.
 
@@ -85,3 +91,25 @@ also verify their PostgreSQL connection, and Compose waits until all backends
 are healthy before starting the frontend. PostgreSQL is external (for example,
 Render); Compose does not start a local database. See [Render PostgreSQL deployment](../docs/render-postgres-deployment.md)
 for database setup, schema initialization, and deployment steps.
+
+## AWS EC2 continuous deployment
+
+`.github/workflows/ci-ecr.yml` runs the service tests, builds and pushes the
+five SHA-tagged ECR images, then deploys that exact commit to EC2 through Systems
+Manager. It uses `compose.yaml` plus `docker-compose.prod.yml`; the production
+gateway is the `nginx` Compose service and pulls the ECR `frontend` image.
+
+Configure GitHub Actions variables `AWS_REGION` (for example, `ap-south-1`),
+`AWS_ROLE_ARN`, `ECR_REPOSITORY`, `EC2_INSTANCE_ID`, and
+`DEPLOY_ENV_SECRET_ARN`; `DEPLOY_DIR` is optional. `ECR_REPOSITORY` is used as
+the single ECR repository for all five images. Images use service-specific
+tags such as `<commit-sha>-auth-service` and `frontend-latest`. The EC2
+instance must be an SSM managed instance, have Docker Compose and `curl`
+installed, have a clean checkout of this repository at
+`DEPLOY_DIR` with Git access to fetch `main`, and use an instance profile that
+can pull from ECR and read the named Secrets Manager secret. The GitHub OIDC
+role needs ECR push and SSM send-command/read-command permissions. Its trust
+policy must allow the `main` branch subject for image publishing and the
+`production` environment subject for deployment. Restrict the GitHub
+`production` environment to the `main` branch and configure approval
+protection if desired.
