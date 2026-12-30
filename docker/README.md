@@ -130,6 +130,8 @@ AWS CLI, Python 3, `curl`, and Docker Compose on apt-, dnf-, or yum-based
 Linux, starts Docker, and clones this public repository into `DEPLOY_DIR`.
 Subsequent deployments fetch and check out the requested commit there. Ensure
 the instance can reach package repositories, GitHub, ECR, and the SSM endpoints.
+Images are pulled one at a time to limit load on small instances; failed pulls
+report disk usage to help distinguish storage exhaustion from registry errors.
 The GitHub OIDC role needs ECR push, `ssm:PutParameter` and
 `ssm:DeleteParameter` for that path, and SSM send-command/read-command
 permissions. Scope the parameter permissions to
