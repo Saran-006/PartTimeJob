@@ -382,8 +382,8 @@ jobs:
                 ("umask 077; ecr_password_file=$(mktemp); trap '\''rm -f \"$ecr_password_file\"'\'' EXIT; aws ecr get-login-password --region " + ($ecr_region | @sh) + " > \"$ecr_password_file\"; docker login --username AWS --password-stdin " + ($registry | @sh) + " < \"$ecr_password_file\"; rm -f \"$ecr_password_file\"; trap - EXIT"),
                 "echo Pulling deployment images",
                 ("export ECR_REGISTRY=" + ($registry | @sh) + " ECR_REPOSITORY=" + ($repository | @sh) + " IMAGE_TAG=" + ($tag | @sh) + " FRONTEND_BIND_ADDRESS=0.0.0.0; if ! docker compose --parallel 1 -f compose.yaml -f docker-compose.prod.yml pull --quiet; then echo Image pull failed; df -h >&2; docker system df >&2 || true; exit 1; fi"),
-                ("export ECR_REGISTRY=" + ($registry | @sh) + " ECR_REPOSITORY=" + ($repository | @sh) + " IMAGE_TAG=" + ($tag | @sh) + " FRONTEND_BIND_ADDRESS=0.0.0.0; docker compose -f compose.yaml -f docker-compose.prod.yml up -d --remove-orphans"),
-                "for i in $(seq 1 30); do if curl -fsS http://localhost/health >/dev/null; then exit 0; fi; sleep 5; done; docker compose -f compose.yaml -f docker-compose.prod.yml ps; exit 1"
+                ("export ECR_REGISTRY=" + ($registry | @sh) + " ECR_REPOSITORY=" + ($repository | @sh) + " IMAGE_TAG=" + ($tag | @sh) + " FRONTEND_BIND_ADDRESS=0.0.0.0; if ! docker compose -f compose.yaml -f docker-compose.prod.yml up -d --remove-orphans; then echo Compose startup failed; docker compose -f compose.yaml -f docker-compose.prod.yml ps --all; free -h; df -h; python3 docker/diagnose_compose_service.py market-service; exit 1; fi"),
+                "for i in $(seq 1 30); do if curl -fsS http://localhost/health >/dev/null; then exit 0; fi; sleep 5; done; docker compose -f compose.yaml -f docker-compose.prod.yml ps --all; free -h; df -h; python3 docker/diagnose_compose_service.py market-service; exit 1"
               ]
             }')
 

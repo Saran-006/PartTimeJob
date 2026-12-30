@@ -132,6 +132,8 @@ Subsequent deployments fetch and check out the requested commit there. Ensure
 the instance can reach package repositories, GitHub, ECR, and the SSM endpoints.
 Images are pulled one at a time to limit load on small instances; failed pulls
 report disk usage to help distinguish storage exhaustion from registry errors.
+If Compose startup fails, deployment output includes recent Market Service logs
+with configured passwords, tokens, secrets, and URLs redacted.
 The GitHub OIDC role needs ECR push, `ssm:PutParameter` and
 `ssm:DeleteParameter` for that path, and SSM send-command/read-command
 permissions. Scope the parameter permissions to
