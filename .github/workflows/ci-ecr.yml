@@ -256,6 +256,45 @@ jobs:
           echo "region=$ecr_region" >> "$GITHUB_OUTPUT"
           echo "repository=$repository" >> "$GITHUB_OUTPUT"
 
+      - name: Diagnose required deployment inputs (presence only)
+        env:
+          AUTH_DB_URL_SECRET_SET: ${{ secrets.AUTH_DB_URL != '' }}
+          AUTH_DB_URL_VARIABLE_SET: ${{ vars.AUTH_DB_URL != '' }}
+          AUTH_DB_PASSWORD_SECRET_SET: ${{ secrets.AUTH_DB_PASSWORD != '' }}
+          AUTH_DB_PASSWORD_VARIABLE_SET: ${{ vars.AUTH_DB_PASSWORD != '' }}
+          JWT_SECRET_SECRET_SET: ${{ secrets.JWT_SECRET != '' }}
+          JWT_SECRET_VARIABLE_SET: ${{ vars.JWT_SECRET != '' }}
+          CHAT_DB_URL_SECRET_SET: ${{ secrets.CHAT_DB_URL != '' }}
+          CHAT_DB_URL_VARIABLE_SET: ${{ vars.CHAT_DB_URL != '' }}
+          CHAT_DB_PASSWORD_SECRET_SET: ${{ secrets.CHAT_DB_PASSWORD != '' }}
+          CHAT_DB_PASSWORD_VARIABLE_SET: ${{ vars.CHAT_DB_PASSWORD != '' }}
+          CHAT_INTERNAL_TOKEN_SECRET_SET: ${{ secrets.CHAT_INTERNAL_TOKEN != '' }}
+          CHAT_INTERNAL_TOKEN_VARIABLE_SET: ${{ vars.CHAT_INTERNAL_TOKEN != '' }}
+          MARKET_DATABASE_URL_SECRET_SET: ${{ secrets.MARKET_DATABASE_URL != '' }}
+          MARKET_DATABASE_URL_VARIABLE_SET: ${{ vars.MARKET_DATABASE_URL != '' }}
+          MARKET_GATEWAY_SECRET_SECRET_SET: ${{ secrets.MARKET_GATEWAY_SECRET != '' }}
+          MARKET_GATEWAY_SECRET_VARIABLE_SET: ${{ vars.MARKET_GATEWAY_SECRET != '' }}
+          PAYMENT_DATABASE_URL_SECRET_SET: ${{ secrets.PAYMENT_DATABASE_URL != '' }}
+          PAYMENT_DATABASE_URL_VARIABLE_SET: ${{ vars.PAYMENT_DATABASE_URL != '' }}
+          PAYMENT_DB_PASSWORD_SECRET_SET: ${{ secrets.PAYMENT_DB_PASSWORD != '' }}
+          PAYMENT_DB_PASSWORD_VARIABLE_SET: ${{ vars.PAYMENT_DB_PASSWORD != '' }}
+          PAYMENT_SERVICE_SECRET_SECRET_SET: ${{ secrets.PAYMENT_SERVICE_SECRET != '' }}
+          PAYMENT_SERVICE_SECRET_VARIABLE_SET: ${{ vars.PAYMENT_SERVICE_SECRET != '' }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' \
+            "AUTH_DB_URL: secret_set=${AUTH_DB_URL_SECRET_SET} variable_set=${AUTH_DB_URL_VARIABLE_SET}" \
+            "AUTH_DB_PASSWORD: secret_set=${AUTH_DB_PASSWORD_SECRET_SET} variable_set=${AUTH_DB_PASSWORD_VARIABLE_SET}" \
+            "JWT_SECRET: secret_set=${JWT_SECRET_SECRET_SET} variable_set=${JWT_SECRET_VARIABLE_SET}" \
+            "CHAT_DB_URL: secret_set=${CHAT_DB_URL_SECRET_SET} variable_set=${CHAT_DB_URL_VARIABLE_SET}" \
+            "CHAT_DB_PASSWORD: secret_set=${CHAT_DB_PASSWORD_SECRET_SET} variable_set=${CHAT_DB_PASSWORD_VARIABLE_SET}" \
+            "CHAT_INTERNAL_TOKEN: secret_set=${CHAT_INTERNAL_TOKEN_SECRET_SET} variable_set=${CHAT_INTERNAL_TOKEN_VARIABLE_SET}" \
+            "MARKET_DATABASE_URL: secret_set=${MARKET_DATABASE_URL_SECRET_SET} variable_set=${MARKET_DATABASE_URL_VARIABLE_SET}" \
+            "MARKET_GATEWAY_SECRET: secret_set=${MARKET_GATEWAY_SECRET_SECRET_SET} variable_set=${MARKET_GATEWAY_SECRET_VARIABLE_SET}" \
+            "PAYMENT_DATABASE_URL: secret_set=${PAYMENT_DATABASE_URL_SECRET_SET} variable_set=${PAYMENT_DATABASE_URL_VARIABLE_SET}" \
+            "PAYMENT_DB_PASSWORD: secret_set=${PAYMENT_DB_PASSWORD_SECRET_SET} variable_set=${PAYMENT_DB_PASSWORD_VARIABLE_SET}" \
+            "PAYMENT_SERVICE_SECRET: secret_set=${PAYMENT_SERVICE_SECRET_SECRET_SET} variable_set=${PAYMENT_SERVICE_SECRET_VARIABLE_SET}"
+
       - name: Sync GitHub environment to SSM Parameter Store
         env:
           AUTH_DB_URL: ${{ secrets.AUTH_DB_URL || '' }}
