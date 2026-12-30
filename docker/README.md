@@ -112,8 +112,8 @@ in the ECR repository policy. All five images share that repository and use
 service-specific tags such as `<commit-sha>-auth-service` and
 `frontend-latest`. Configure the application environment values as GitHub
 Actions secrets (sensitive values) and variables (non-sensitive settings) at
-repository scope or on the `partTime` environment. Since the deploy job uses
-the `partTime` environment, secrets scoped only to another environment are
+repository scope or on the `production` environment. Since the deploy job uses
+the `production` environment, secrets scoped only to another environment are
 not available to it. The sync step validates required settings and writes all
 Compose inputs under `/parttimejob/production` by default; override this with
 `SSM_ENV_PARAMETER_PREFIX` if desired.
@@ -126,6 +126,6 @@ parameter path. The GitHub OIDC role needs ECR push, `ssm:PutParameter` and
 `ssm:DeleteParameter` for that path, and SSM send-command/read-command
 permissions. Grant KMS permissions as needed if using a customer-managed key
 instead of the default SSM key. Its trust policy must allow the `main` branch
-subject for image publishing and the `partTime` environment subject for
-deployment. Restrict the GitHub `partTime` environment to the `main` branch
+subject for image publishing and the `production` environment subject for
+deployment. Restrict the GitHub `production` environment to the `main` branch
 and configure approval protection if desired.

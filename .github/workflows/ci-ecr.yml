@@ -199,7 +199,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: build-and-push-ecr
     runs-on: ubuntu-latest
-    environment: partTime
+    environment: production
     env:
       SSM_ENV_PARAMETER_PREFIX: ${{ vars.SSM_ENV_PARAMETER_PREFIX || '/parttimejob/production' }}
     permissions:
