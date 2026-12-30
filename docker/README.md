@@ -99,13 +99,16 @@ five SHA-tagged ECR images, then deploys that exact commit to EC2 through System
 Manager. It uses `compose.yaml` plus `docker-compose.prod.yml`; the production
 gateway is the `nginx` Compose service and pulls the ECR `frontend` image.
 
-Configure GitHub Actions variables `AWS_REGION` (for example, `ap-south-1`),
-`AWS_ROLE_ARN`, `ECR_REPOSITORY`, `EC2_INSTANCE_ID`, and
-`DEPLOY_ENV_SECRET_ARN`; `DEPLOY_DIR` is optional. `ECR_REPOSITORY` is used as
-the single ECR repository for all five images. Images use service-specific
-tags such as `<commit-sha>-auth-service` and `frontend-latest`. The EC2
-instance must be an SSM managed instance, have Docker Compose and `curl`
-installed, have a clean checkout of this repository at
+Set the GitHub Actions variables `AWS_REGION`, `AWS_ROLE_ARN`,
+`EC2_INSTANCE_ID`, and `DEPLOY_ENV_SECRET_ARN`; `DEPLOY_DIR` is optional.
+Configure `ECR_REPOSITORY` as a GitHub Actions secret containing the full ECR
+repository URI, or use `ECR_PREFIX` as a variable containing only the repository
+name. For a full URI, the workflow uses its registry account and region for
+image pushes/pulls; if those differ from the assumed role's account, grant that
+role cross-account access in the ECR repository policy. All five images share
+that repository and use service-specific tags such as `<commit-sha>-auth-service`
+and `frontend-latest`. The EC2 instance must be an SSM managed instance, have
+Docker Compose and `curl` installed, have a clean checkout of this repository at
 `DEPLOY_DIR` with Git access to fetch `main`, and use an instance profile that
 can pull from ECR and read the named Secrets Manager secret. The GitHub OIDC
 role needs ECR push and SSM send-command/read-command permissions. Its trust

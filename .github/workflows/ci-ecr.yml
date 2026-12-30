@@ -7,7 +7,8 @@ name: CI, Push to ECR, and Deploy to AWS
 #   AWS_REGION          ap-south-1
 #   AWS_ROLE_ARN        GitHub Actions OIDC role ARN
 #   EC2_INSTANCE_ID     production EC2 instance managed by SSM
-#   ECR_REPOSITORY      single ECR repository for all service images
+#   ECR_REPOSITORY      ECR repository URI (secret) or repository name
+#   ECR_PREFIX          legacy repository-name variable
 #   DEPLOY_DIR          (optional, defaults to /opt/parttimejob)
 #   DEPLOY_ENV_SECRET_ARN Secrets Manager ARN containing the production dotenv file
 #   REACT_APP_API_HOST  (optional, leave empty for same-origin behind Nginx/ALB)
@@ -27,7 +28,6 @@ permissions:
 
 env:
   AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
-  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY || 'parttimejob' }}
   DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/parttimejob' }}
 
 jobs:
@@ -91,6 +91,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: [test-java, test-market, test-frontend]
     runs-on: ubuntu-latest
+    env:
+      ECR_REPOSITORY_INPUT: ${{ secrets.ECR_REPOSITORY || vars.ECR_REPOSITORY || vars.ECR_PREFIX }}
     permissions:
       contents: read
       id-token: write
@@ -124,9 +126,40 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
+      - name: Resolve ECR repository
+        id: ecr-target
+        run: |
+          set -euo pipefail
+          : "${ECR_REPOSITORY_INPUT:?Set ECR_REPOSITORY or ECR_PREFIX in GitHub Actions}"
+
+          if [[ "$ECR_REPOSITORY_INPUT" =~ ^([0-9]{12})\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com/(.+)$ ]]; then
+            registry="${BASH_REMATCH[1]}.dkr.ecr.${BASH_REMATCH[2]}.amazonaws.com"
+            ecr_region="${BASH_REMATCH[2]}"
+            repository="${BASH_REMATCH[3]}"
+          else
+            account_id="$(aws sts get-caller-identity --query Account --output text)"
+            registry="${account_id}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+            ecr_region="$AWS_REGION"
+            repository="$ECR_REPOSITORY_INPUT"
+          fi
+
+          if [[ -z "$repository" || "$repository" == *:* ]]; then
+            echo "ECR_REPOSITORY must be a repository URI without a tag, or a repository name."
+            exit 1
+          fi
+
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+          echo "region=$ecr_region" >> "$GITHUB_OUTPUT"
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
+
       - name: Log in to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        env:
+          ECR_REGISTRY: ${{ steps.ecr-target.outputs.registry }}
+          ECR_REGION: ${{ steps.ecr-target.outputs.region }}
+        run: |
+          set -euo pipefail
+          aws ecr get-login-password --region "$ECR_REGION" \
+            | docker login --username AWS --password-stdin "$ECR_REGISTRY"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -139,8 +172,8 @@ jobs:
           push: true
           build-args: ${{ matrix.build_args }}
           tags: |
-            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ github.sha }}-${{ matrix.name }}
-            ${{ steps.login-ecr.outputs.registry }}/${{ env.ECR_REPOSITORY }}:${{ matrix.name }}-latest
+            ${{ steps.ecr-target.outputs.registry }}/${{ steps.ecr-target.outputs.repository }}:${{ github.sha }}-${{ matrix.name }}
+            ${{ steps.ecr-target.outputs.registry }}/${{ steps.ecr-target.outputs.repository }}:${{ matrix.name }}-latest
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
@@ -160,13 +193,39 @@ jobs:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
 
-      - name: Log in to Amazon ECR
-        id: login-ecr
-        uses: aws-actions/amazon-ecr-login@v2
+      - name: Resolve ECR repository
+        id: ecr-target
+        env:
+          ECR_REPOSITORY_INPUT: ${{ secrets.ECR_REPOSITORY || vars.ECR_REPOSITORY || vars.ECR_PREFIX }}
+        run: |
+          set -euo pipefail
+          : "${ECR_REPOSITORY_INPUT:?Set ECR_REPOSITORY or ECR_PREFIX in GitHub Actions}"
+
+          if [[ "$ECR_REPOSITORY_INPUT" =~ ^([0-9]{12})\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com/(.+)$ ]]; then
+            registry="${BASH_REMATCH[1]}.dkr.ecr.${BASH_REMATCH[2]}.amazonaws.com"
+            ecr_region="${BASH_REMATCH[2]}"
+            repository="${BASH_REMATCH[3]}"
+          else
+            account_id="$(aws sts get-caller-identity --query Account --output text)"
+            registry="${account_id}.dkr.ecr.${AWS_REGION}.amazonaws.com"
+            ecr_region="$AWS_REGION"
+            repository="$ECR_REPOSITORY_INPUT"
+          fi
+
+          if [[ -z "$repository" || "$repository" == *:* ]]; then
+            echo "ECR_REPOSITORY must be a repository URI without a tag, or a repository name."
+            exit 1
+          fi
+
+          echo "registry=$registry" >> "$GITHUB_OUTPUT"
+          echo "region=$ecr_region" >> "$GITHUB_OUTPUT"
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
 
       - name: Deploy exact commit through SSM
         env:
-          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          ECR_REGISTRY: ${{ steps.ecr-target.outputs.registry }}
+          ECR_REGION: ${{ steps.ecr-target.outputs.region }}
+          ECR_REPOSITORY_NAME: ${{ steps.ecr-target.outputs.repository }}
           EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
           DEPLOY_ENV_SECRET_ARN: ${{ vars.DEPLOY_ENV_SECRET_ARN }}
         run: |
@@ -176,9 +235,9 @@ jobs:
 
           PARAMS=$(jq -n \
             --arg dir "$DEPLOY_DIR" \
-            --arg region "$AWS_REGION" \
+            --arg ecr_region "$ECR_REGION" \
             --arg registry "$ECR_REGISTRY" \
-            --arg repository "$ECR_REPOSITORY" \
+            --arg repository "$ECR_REPOSITORY_NAME" \
             --arg tag "$GITHUB_SHA" \
             --arg secret_arn "$DEPLOY_ENV_SECRET_ARN" \
             '{
@@ -187,7 +246,7 @@ jobs:
                 ("cd " + ($dir | @sh)),
                 ("git fetch origin main && git checkout --detach " + ($tag | @sh)),
                 ("tmp=$(mktemp " + ($dir + "/.env.XXXXXX" | @sh) + "); trap '\''rm -f \"$tmp\"'\'' EXIT; aws secretsmanager get-secret-value --secret-id " + ($secret_arn | @sh) + " --query SecretString --output text > \"$tmp\"; chmod 600 \"$tmp\"; mv \"$tmp\" " + ($dir + "/.env" | @sh) + "; trap - EXIT"),
-                ("login_password=$(aws ecr get-login-password --region " + ($region | @sh) + "); printf '%s\\n' \"$login_password\" | docker login --username AWS --password-stdin " + ($registry | @sh) + "; unset login_password"),
+                ("login_password=$(aws ecr get-login-password --region " + ($ecr_region | @sh) + "); printf '%s\\n' \"$login_password\" | docker login --username AWS --password-stdin " + ($registry | @sh) + "; unset login_password"),
                 ("export ECR_REGISTRY=" + ($registry | @sh) + " ECR_REPOSITORY=" + ($repository | @sh) + " IMAGE_TAG=" + ($tag | @sh) + " FRONTEND_BIND_ADDRESS=0.0.0.0; docker compose -f compose.yaml -f docker-compose.prod.yml pull"),
                 ("export ECR_REGISTRY=" + ($registry | @sh) + " ECR_REPOSITORY=" + ($repository | @sh) + " IMAGE_TAG=" + ($tag | @sh) + " FRONTEND_BIND_ADDRESS=0.0.0.0; docker compose -f compose.yaml -f docker-compose.prod.yml up -d --remove-orphans"),
                 "for i in $(seq 1 30); do if curl -fsS http://localhost/health >/dev/null; then exit 0; fi; sleep 5; done; docker compose -f compose.yaml -f docker-compose.prod.yml ps; exit 1"
