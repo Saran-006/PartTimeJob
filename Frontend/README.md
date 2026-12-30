@@ -21,9 +21,10 @@ frontend and proxies API/WebSocket requests to backend services on loopback.
 Only Nginx needs to be reachable from other devices; keep this demo on a
 trusted network.
 
-Leave `REACT_APP_API_HOST` empty to use the same origin as the frontend. Set it
-to a host only if you later need to override the Nginx host. Use `.env.example`
-as a template; `.env` is local and ignored by Git.
+Leave `FRONTEND_REACT_APP_API_HOST` empty in the repository-root `.env` to use
+the same origin as the frontend. Docker Compose passes this value at build
+time; Nginx then proxies API requests through the configured service upstreams.
+The root `.env` is local and ignored by Git.
 
 The page will reload when you make changes.\
 You may also see any lint errors in the console.

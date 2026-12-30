@@ -1,0 +1,111 @@
+name: parttimejob-central
+
+services:
+  auth-service:
+    image: parttimejob/auth-service:central-env
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.auth
+    environment:
+      DB_URL: ${AUTH_DB_URL:?Set AUTH_DB_URL in the root .env}
+      DB_USERNAME: ${AUTH_DB_USERNAME:?Set AUTH_DB_USERNAME in the root .env}
+      DB_PASSWORD: ${AUTH_DB_PASSWORD:?Set AUTH_DB_PASSWORD in the root .env}
+      JWT_SECRET: ${JWT_SECRET:?Set the shared JWT_SECRET in the root .env}
+      SERVER_ADDRESS: ${AUTH_SERVER_ADDRESS:-0.0.0.0}
+      SERVER_PORT: ${AUTH_SERVER_PORT:-8081}
+      GRPC_PORT: ${AUTH_GRPC_PORT:-9081}
+      SPRING_SQL_INIT_MODE: ${AUTH_SQL_INIT_MODE:-never}
+    ports:
+      - "127.0.0.1:${AUTH_SERVER_PORT:-8081}:${AUTH_SERVER_PORT:-8081}"
+      - "127.0.0.1:${AUTH_GRPC_PORT:-9081}:${AUTH_GRPC_PORT:-9081}"
+
+  chat-service:
+    image: parttimejob/chat-service:central-env
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.chat
+    environment:
+      CHAT_DATABASE_URL: ${CHAT_DB_URL:?Set CHAT_DB_URL in the root .env}
+      DB_USERNAME: ${CHAT_DB_USERNAME:?Set CHAT_DB_USERNAME in the root .env}
+      DB_PASSWORD: ${CHAT_DB_PASSWORD:?Set CHAT_DB_PASSWORD in the root .env}
+      JWT_SECRET: ${JWT_SECRET:?Set the shared JWT_SECRET in the root .env}
+      CHAT_INTERNAL_TOKEN: ${CHAT_INTERNAL_TOKEN:?Set CHAT_INTERNAL_TOKEN in the root .env}
+      PAYMENT_SERVICE_TOKEN: ${PAYMENT_SERVICE_SECRET:?Set PAYMENT_SERVICE_SECRET in the root .env}
+      GATEWAY_GRPC_ADDRESS: "${CHAT_GATEWAY_GRPC_ADDRESS:-nginx:9090}"
+      SERVER_ADDRESS: ${CHAT_SERVER_ADDRESS:-0.0.0.0}
+      SERVER_PORT: ${CHAT_SERVER_PORT:-8084}
+      GRPC_PORT: ${CHAT_GRPC_PORT:-9084}
+      REPORT_ADMIN_USER_IDS: ${CHAT_REPORT_ADMIN_USER_IDS:-}
+      SPRING_SQL_INIT_MODE: ${CHAT_SQL_INIT_MODE:-never}
+    ports:
+      - "127.0.0.1:${CHAT_SERVER_PORT:-8084}:${CHAT_SERVER_PORT:-8084}"
+      - "127.0.0.1:${CHAT_GRPC_PORT:-9084}:${CHAT_GRPC_PORT:-9084}"
+
+  market-service:
+    image: parttimejob/market-service:central-env
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.market
+    environment:
+      DATABASE_URL: ${MARKET_DATABASE_URL:?Set MARKET_DATABASE_URL in the root .env}
+      JWT_SECRET: ${JWT_SECRET:?Set the shared JWT_SECRET in the root .env}
+      MARKET_GATEWAY_SECRET: ${MARKET_GATEWAY_SECRET:?Set MARKET_GATEWAY_SECRET in the root .env}
+      PAYMENT_SERVICE_SECRET: ${PAYMENT_SERVICE_SECRET:?Set PAYMENT_SERVICE_SECRET in the root .env}
+      CHAT_INTERNAL_TOKEN: ${CHAT_INTERNAL_TOKEN:?Set CHAT_INTERNAL_TOKEN in the root .env}
+      GATEWAY_GRPC_ADDRESS: "${MARKET_GATEWAY_GRPC_ADDRESS:-nginx:9090}"
+      APP_ADDRESS: "${MARKET_APP_ADDRESS:-0.0.0.0:8082}"
+      GRPC_ADDRESS: "${MARKET_GRPC_ADDRESS:-0.0.0.0:9082}"
+      RUST_LOG: ${MARKET_RUST_LOG:-info}
+    ports:
+      - "127.0.0.1:${MARKET_HTTP_PORT:-8082}:${MARKET_HTTP_PORT:-8082}"
+      - "127.0.0.1:${MARKET_GRPC_PORT:-9082}:${MARKET_GRPC_PORT:-9082}"
+
+  payment-service:
+    image: parttimejob/payment-service:central-env
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.payment
+    environment:
+      DATABASE_URL: ${PAYMENT_DATABASE_URL:?Set PAYMENT_DATABASE_URL in the root .env}
+      DB_USERNAME: ${PAYMENT_DB_USERNAME:?Set PAYMENT_DB_USERNAME in the root .env}
+      DB_PASSWORD: ${PAYMENT_DB_PASSWORD:?Set PAYMENT_DB_PASSWORD in the root .env}
+      JWT_SECRET: ${JWT_SECRET:?Set the shared JWT_SECRET in the root .env}
+      PAYMENT_SERVICE_SECRET: ${PAYMENT_SERVICE_SECRET:?Set PAYMENT_SERVICE_SECRET in the root .env}
+      GATEWAY_GRPC_ADDRESS: "${PAYMENT_GATEWAY_GRPC_ADDRESS:-nginx:9090}"
+      GRPC_PORT: ${PAYMENT_GRPC_PORT:-9083}
+      PORT: ${PAYMENT_PORT:-8083}
+      SERVER_ADDRESS: ${PAYMENT_SERVER_ADDRESS:-0.0.0.0}
+      PAYMENT_CHECKOUT_BASE_URL: ${PAYMENT_CHECKOUT_BASE_URL:-}
+      FRONTEND_URL: ${PAYMENT_FRONTEND_URL:?Set PAYMENT_FRONTEND_URL in the root .env}
+      FRONTEND_ORIGINS: ${PAYMENT_FRONTEND_ORIGINS:?Set PAYMENT_FRONTEND_ORIGINS in the root .env}
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      SPRING_SQL_INIT_MODE: ${PAYMENT_SQL_INIT_MODE:-never}
+    ports:
+      - "127.0.0.1:${PAYMENT_PORT:-8083}:${PAYMENT_PORT:-8083}"
+      - "127.0.0.1:${PAYMENT_GRPC_PORT:-9083}:${PAYMENT_GRPC_PORT:-9083}"
+
+  nginx:
+    image: parttimejob/frontend:central-env
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.frontend
+      args:
+        FRONTEND_DIR: frontend
+        REACT_APP_API_HOST: ${FRONTEND_REACT_APP_API_HOST:-}
+    environment:
+      AUTH_SERVICE_UPSTREAM: "${AUTH_SERVICE_UPSTREAM:-auth-service:8081}"
+      MARKET_SERVICE_UPSTREAM: "${MARKET_SERVICE_UPSTREAM:-market-service:8082}"
+      PAYMENT_SERVICE_UPSTREAM: "${PAYMENT_SERVICE_UPSTREAM:-payment-service:8083}"
+      CHAT_SERVICE_UPSTREAM: "${CHAT_SERVICE_UPSTREAM:-chat-service:8084}"
+      AUTH_GRPC_UPSTREAM: "${AUTH_GRPC_UPSTREAM:-auth-service:9081}"
+      MARKET_GRPC_UPSTREAM: "${MARKET_GRPC_UPSTREAM:-market-service:9082}"
+      PAYMENT_GRPC_UPSTREAM: "${PAYMENT_GRPC_UPSTREAM:-payment-service:9083}"
+      CHAT_GRPC_UPSTREAM: "${CHAT_GRPC_UPSTREAM:-chat-service:9084}"
+    depends_on:
+      - auth-service
+      - market-service
+      - payment-service
+      - chat-service
+    ports:
+      - "127.0.0.1:80:80"

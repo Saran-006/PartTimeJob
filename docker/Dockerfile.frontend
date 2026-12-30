@@ -1,6 +1,8 @@
 FROM node:24-alpine AS build
 WORKDIR /workspace
 ARG FRONTEND_DIR=Frontend
+ARG REACT_APP_API_HOST=
+ENV REACT_APP_API_HOST=$REACT_APP_API_HOST
 COPY ${FRONTEND_DIR}/package.json ${FRONTEND_DIR}/package-lock.json ./
 RUN npm ci
 COPY ${FRONTEND_DIR}/public ./public
@@ -10,8 +12,11 @@ ENV REACT_APP_API_HOST=$REACT_APP_API_HOST
 RUN npm run build
 
 FROM nginx:stable-alpine
-COPY docker/nginx-frontend.conf /etc/nginx/conf.d/default.conf
+COPY docker/nginx-frontend.conf /etc/nginx/templates/default.conf.template
+COPY docker/nginx-upstreams.envsh /docker-entrypoint.d/10-nginx-upstreams.envsh
 COPY --from=build /workspace/build /usr/share/nginx/html
+RUN chmod +x /docker-entrypoint.d/10-nginx-upstreams.envsh
+ENV NGINX_ENVSUBST_FILTER='^(AUTH_SERVICE_UPSTREAM|MARKET_SERVICE_UPSTREAM|PAYMENT_SERVICE_UPSTREAM|CHAT_SERVICE_UPSTREAM|AUTH_GRPC_UPSTREAM|MARKET_GRPC_UPSTREAM|PAYMENT_GRPC_UPSTREAM|CHAT_GRPC_UPSTREAM)$'
 EXPOSE 80
 EXPOSE 9090
 HEALTHCHECK --interval=30s --timeout=5s --retries=3 --start-period=10s \

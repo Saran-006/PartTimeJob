@@ -1,52 +1,52 @@
 package com.parttimejob.paymentservice;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.math.BigDecimal;
-import java.text.NumberFormat;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
-import java.time.ZoneId;
-import java.time.format.DateTimeFormatter;
-import java.util.Currency;
-import java.util.Locale;
 import java.util.UUID;
 
 @Service
 public class PaymentWorkflowService {
-    private static final DateTimeFormatter EXPIRY_FORMAT =
-            DateTimeFormatter.ofPattern("dd MMM yyyy, hh:mm a").withZone(ZoneId.systemDefault());
-
     private final PaymentRepository paymentRepository;
     private final PaymentTransactionRepository transactionRepository;
     private final MarketServiceClient marketServiceClient;
-    private final String checkoutBaseUrl;
-    private final String frontendUrl;
+    private final StripeCheckoutClient stripeCheckoutClient;
 
     public PaymentWorkflowService(
             PaymentRepository paymentRepository,
             PaymentTransactionRepository transactionRepository,
             MarketServiceClient marketServiceClient,
-            @Value("${PAYMENT_CHECKOUT_BASE_URL}") String checkoutBaseUrl,
-            @Value("${FRONTEND_URL}") String frontendUrl
+            StripeCheckoutClient stripeCheckoutClient
     ) {
         this.paymentRepository = paymentRepository;
         this.transactionRepository = transactionRepository;
         this.marketServiceClient = marketServiceClient;
-        this.checkoutBaseUrl = checkoutBaseUrl.replaceAll("/+$", "");
-        this.frontendUrl = frontendUrl;
+        this.stripeCheckoutClient = stripeCheckoutClient;
     }
 
     @Transactional
     public PaymentResponse createPayment(String recruiterId, String selectionId) {
         var existingPayment = paymentRepository.findBySelectionId(selectionId);
-        if (existingPayment.isPresent()) {
-            Payment payment = existingPayment.get();
+        Payment payment = existingPayment.orElse(null);
+        if (payment != null) {
             requirePayer(payment, recruiterId);
-            return PaymentResponse.from(payment);
+            if ("SUCCEEDED".equals(payment.getStatus())) {
+                return PaymentResponse.from(payment);
+            }
+            if (!"PENDING".equals(payment.getStatus())) {
+                throw new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "This payment is no longer available."
+                );
+            }
+            if ("STRIPE".equals(payment.getProvider()) && payment.getCheckoutUrl() != null) {
+                return PaymentResponse.from(payment);
+            }
         }
 
         MarketSelection selection = marketServiceClient.fetchPendingSelection(selectionId);
@@ -63,28 +63,53 @@ public class PaymentWorkflowService {
                     "Only the recruiter who selected this worker can create its payment."
             );
         }
+        if (payment != null
+                && (!payment.getJobId().equals(selection.jobId())
+                || !payment.getRequestId().equals(selection.requestId())
+                || !payment.getPayeeId().equals(selection.workerId())
+                || payment.getAmount() != selection.amount()
+                || !payment.getCurrency().equals(selection.currency()))) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "The selection no longer matches this payment."
+            );
+        }
         if (selection.amount() <= 0 || !"INR".equals(selection.currency())) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "The selection has an unsupported amount or currency."
             );
         }
+        if (!selection.paymentExpiresAt().isAfter(Instant.now().plus(Duration.ofMinutes(31)))) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "This selection does not have enough time remaining for Stripe Checkout."
+            );
+        }
 
-        String paymentId = "pay_" + UUID.randomUUID();
-        String checkoutUrl = checkoutBaseUrl + "/checkout/" + paymentId;
-        Payment payment = new Payment(
-                paymentId,
-                selection.id(),
-                selection.jobId(),
-                selection.requestId(),
-                selection.recruiterId(),
-                selection.workerId(),
-                selection.amount(),
-                selection.currency(),
-                checkoutUrl,
-                selection.paymentExpiresAt()
-        );
-        return PaymentResponse.from(paymentRepository.save(payment));
+        if (payment == null) {
+            String paymentId = "pay_" + UUID.nameUUIDFromBytes(
+                    selection.id().getBytes(StandardCharsets.UTF_8)
+            );
+            payment = new Payment(
+                    paymentId,
+                    selection.id(),
+                    selection.jobId(),
+                    selection.requestId(),
+                    selection.recruiterId(),
+                    selection.workerId(),
+                    selection.amount(),
+                    selection.currency(),
+                    null,
+                    selection.paymentExpiresAt()
+            );
+        } else {
+            payment.prepareStripeCheckout(selection.paymentExpiresAt());
+        }
+        paymentRepository.saveAndFlush(payment);
+        StripeCheckoutSession session = stripeCheckoutClient.createSession(payment);
+        payment.attachCheckoutSession(session.id(), session.url());
+        return PaymentResponse.from(paymentRepository.saveAndFlush(payment));
     }
 
     @Transactional
@@ -96,64 +121,16 @@ public class PaymentWorkflowService {
     }
 
     @Transactional
-    public PaymentCheckoutView getCheckout(String paymentId) {
+    public String getCheckoutUrl(String paymentId) {
         Payment payment = getPayment(paymentId);
         expireIfNeeded(payment);
-        return checkoutView(payment);
-    }
-
-    @Transactional
-    public PaymentResponse pay(String paymentId) {
-        Payment payment = paymentRepository.findByIdForUpdate(paymentId)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payment not found."));
-        expireIfNeeded(payment);
-        if ("EXPIRED".equals(payment.getStatus())) {
-            return PaymentResponse.from(payment);
-        }
-        if ("SUCCEEDED".equals(payment.getStatus())) {
-            return PaymentResponse.from(payment);
-        }
-        if (!"PENDING".equals(payment.getStatus())) {
+        if (!"PENDING".equals(payment.getStatus()) || payment.getCheckoutUrl() == null) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "This payment is no longer available."
             );
         }
-
-        MarketSelection selection = marketServiceClient.fetchPendingSelection(payment.getSelectionId());
-        if (!payment.getPayerId().equals(selection.recruiterId())
-                || !payment.getPayeeId().equals(selection.workerId())
-                || !payment.getJobId().equals(selection.jobId())
-                || !payment.getRequestId().equals(selection.requestId())
-                || payment.getAmount() != selection.amount()
-                || !payment.getCurrency().equals(selection.currency())) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "The selection no longer matches this payment."
-            );
-        }
-
-        Instant verifiedAt = Instant.now();
-        String eventId = "demo_evt_" + UUID.randomUUID();
-        payment.markSucceeded(verifiedAt, "demo_ref_" + UUID.randomUUID());
-        paymentRepository.saveAndFlush(payment);
-        transactionRepository.save(new PaymentTransaction(
-                "txn_" + UUID.randomUUID(),
-                payment.getId(),
-                payment.getJobId(),
-                payment.getAmount(),
-                payment.getCurrency(),
-                eventId
-        ));
-        marketServiceClient.confirmPayment(new PaymentSucceededEvent(
-                eventId,
-                payment.getId(),
-                payment.getSelectionId(),
-                payment.getAmount(),
-                payment.getCurrency(),
-                verifiedAt
-        ));
-        return PaymentResponse.from(payment);
+        return payment.getCheckoutUrl();
     }
 
     @Transactional
@@ -262,22 +239,4 @@ public class PaymentWorkflowService {
         }
     }
 
-    private PaymentCheckoutView checkoutView(Payment payment) {
-        return new PaymentCheckoutView(
-                payment.getId(),
-                formatAmount(payment.getAmount(), payment.getCurrency()),
-                payment.getCurrency(),
-                payment.getStatus(),
-                EXPIRY_FORMAT.format(payment.getExpiresAt()),
-                frontendUrl
-        );
-    }
-
-    private String formatAmount(long amount, String currency) {
-        NumberFormat formatter = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN"));
-        formatter.setCurrency(Currency.getInstance(currency));
-        formatter.setMinimumFractionDigits(2);
-        formatter.setMaximumFractionDigits(2);
-        return formatter.format(BigDecimal.valueOf(amount, 2));
-    }
 }

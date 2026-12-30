@@ -10,6 +10,8 @@ import io.grpc.Metadata;
 import io.grpc.Status;
 import io.grpc.StatusRuntimeException;
 import io.grpc.stub.MetadataUtils;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -21,6 +23,8 @@ import java.util.concurrent.TimeUnit;
 
 @Component
 public class MarketServiceClient {
+    private static final Logger LOGGER = LoggerFactory.getLogger(MarketServiceClient.class);
+
     private final ManagedChannel channel;
     private final MarketServiceGrpc.MarketServiceBlockingStub stub;
     private final String serviceToken;
@@ -65,7 +69,7 @@ public class MarketServiceClient {
     public void confirmPayment(com.parttimejob.paymentservice.PaymentSucceededEvent event) {
         requireServiceToken();
         try {
-            ConfirmPaymentResponse response = stub.withDeadlineAfter(5, TimeUnit.SECONDS)
+            ConfirmPaymentResponse response = stub.withDeadlineAfter(30, TimeUnit.SECONDS)
                     .confirmPayment(com.parttimejob.grpc.PaymentSucceededEvent.newBuilder()
                             .setEventId(event.eventId())
                             .setPaymentId(event.paymentId())
@@ -81,6 +85,11 @@ public class MarketServiceClient {
                 );
             }
         } catch (StatusRuntimeException exception) {
+            LOGGER.error(
+                    "MarketService payment confirmation failed: grpcStatus={}, description={}",
+                    exception.getStatus().getCode(),
+                    exception.getStatus().getDescription()
+            );
             throw new ResponseStatusException(
                     mapStatus(exception),
                     "MarketService could not confirm the payment.",
@@ -100,6 +109,11 @@ public class MarketServiceClient {
 
     private ResponseStatusException mapMarketError(StatusRuntimeException exception, String message) {
         HttpStatus status = mapStatus(exception);
+        LOGGER.warn(
+                "MarketService request failed: grpcStatus={}, description={}",
+                exception.getStatus().getCode(),
+                exception.getStatus().getDescription()
+        );
         return new ResponseStatusException(status, message, exception);
     }
 

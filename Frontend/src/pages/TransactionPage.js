@@ -1,12 +1,51 @@
+import { useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
 import FullPageHeader from '../components/FullPageHeader';
 import Icon from '../components/Icon';
 import StatusBadge from '../components/StatusBadge';
-import { transactionHistoryResponse } from '../data/mockData';
+import { getTransactionHistory } from '../api/paymentService';
 import { formatDate, formatPay } from '../utils/formatters';
 
 export default function TransactionPage() {
   const { jobHistory = { items: [] } } = useOutletContext();
+  const [transactions, setTransactions] = useState([]);
+  const [nextPage, setNextPage] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    getTransactionHistory()
+      .then((response) => {
+        if (!cancelled) {
+          setTransactions(response.items);
+          setNextPage(response.next_page ?? null);
+        }
+      })
+      .catch((requestError) => {
+        if (!cancelled) setError(requestError.message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, []);
+
+  async function loadMoreTransactions() {
+    if (nextPage === null || loadingMore) return;
+    setLoadingMore(true);
+    setError('');
+    try {
+      const response = await getTransactionHistory(nextPage);
+      setTransactions((current) => [...current, ...response.items]);
+      setNextPage(response.next_page ?? null);
+    } catch (requestError) {
+      setError(requestError.message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   return (
     <main className="focused-page">
@@ -15,12 +54,17 @@ export default function TransactionPage() {
         <div className="history-page__heading">
           <span className="eyebrow eyebrow--muted">Payments and refunds</span>
           <h1>Transaction history</h1>
-          <p>Review all worked and recruited payments.</p>
+          <p>Review all payments and refunds linked to your account.</p>
         </div>
         <section className="account-history-card">
-          {transactionHistoryResponse.items.map((transaction) => {
+          {loading && <p className="card-empty" role="status">Loading transactions...</p>}
+          {!loading && error && transactions.length === 0 && <p className="card-empty" role="alert">{error}</p>}
+          {!loading && !error && transactions.length === 0 && (
+            <p className="card-empty">No transactions yet.</p>
+          )}
+          {!loading && transactions.map((transaction) => {
             const historyJob = jobHistory.items.find((job) => job.job_id === transaction.job_id);
-            const participation = historyJob?.role === 'WORKER' ? 'Worked' : 'Recruited';
+            const participation = transaction.role === 'WORKER' ? 'Worked' : 'Recruited';
             return (
               <details className="history-row transaction-row" key={transaction.id}>
                 <summary>
@@ -39,6 +83,12 @@ export default function TransactionPage() {
               </details>
             );
           })}
+          {error && transactions.length > 0 && <p className="card-empty" role="alert">{error}</p>}
+          {!loading && nextPage !== null && (
+            <button className="button button--outline" type="button" onClick={loadMoreTransactions} disabled={loadingMore}>
+              {loadingMore ? 'Loading...' : 'Load more'}
+            </button>
+          )}
         </section>
       </div>
     </main>

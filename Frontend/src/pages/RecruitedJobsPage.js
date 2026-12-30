@@ -2,12 +2,17 @@ import { useEffect, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import FullPageHeader from '../components/FullPageHeader';
 import Icon from '../components/Icon';
+import LoadingBanner from '../components/LoadingBanner';
 import StatusBadge from '../components/StatusBadge';
 import { getMyWorkSubmissions, reviewWorkSubmission } from '../api/marketService';
 import { formatDate, formatPay, formatTimestamp } from '../utils/formatters';
 
 export default function RecruitedJobsPage() {
-  const { activeJobs = { RECRUITING: { items: [] } } } = useOutletContext() || {};
+  const {
+    activeJobs = { RECRUITING: { items: [] } },
+    apiError = '',
+    marketDataLoading = false,
+  } = useOutletContext() || {};
   const jobs = activeJobs.RECRUITING.items;
   const [submissions, setSubmissions] = useState([]);
   const [submissionsLoading, setSubmissionsLoading] = useState(true);
@@ -82,7 +87,7 @@ export default function RecruitedJobsPage() {
           </div>
           {submissionError && <p className="work-submit-error" role="alert">{submissionError}</p>}
           {submissionsLoading ? (
-            <p className="card-empty">Loading submitted work...</p>
+            <LoadingBanner>Loading submitted work…</LoadingBanner>
           ) : submissions.length > 0 ? (
             <div className="work-submission-list">
               {submissions.map((submission) => (
@@ -153,9 +158,9 @@ export default function RecruitedJobsPage() {
                 </article>
               ))}
             </div>
-          ) : (
+          ) : !submissionError ? (
             <p className="card-empty">No work has been submitted for review yet.</p>
-          )}
+          ) : null}
         </section>
 
         <div className="work-submissions-section__heading recruited-job-list-heading">
@@ -165,7 +170,9 @@ export default function RecruitedJobsPage() {
           </div>
         </div>
         <div className="recruited-job-list">
-          {jobs.length > 0 ? jobs.map((job) => (
+          {marketDataLoading ? (
+            <LoadingBanner>Loading your jobs…</LoadingBanner>
+          ) : apiError ? null : jobs.length > 0 ? jobs.map((job) => (
             <Link
               className="recruited-job-card"
               key={job.job_id}

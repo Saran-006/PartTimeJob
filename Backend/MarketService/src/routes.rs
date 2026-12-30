@@ -382,6 +382,18 @@ pub async fn create_request(
             database_error(error)
         }
     })?;
+    crate::notifications::create(
+        &mut tx,
+        &job.recruiter_id,
+        "NEW_APPLICATION",
+        "New application",
+        &format!("{} applied for \"{}\".", user.display_name, job.title),
+        &job_id,
+        Some(&created.id),
+        None,
+    )
+    .await
+    .map_err(database_error)?;
     tx.commit().await.map_err(database_error)?;
 
     Ok(Json(JobRequestResponse {
@@ -450,6 +462,11 @@ pub async fn select_worker(
     if job.status != "OPEN" || job.request_deadline <= Utc::now() {
         return Err(ApiError::conflict("This job is not accepting selections."));
     }
+    if job.expires_at <= Utc::now() + Duration::minutes(31) {
+        return Err(ApiError::conflict(
+            "This job does not have enough time remaining to complete payment.",
+        ));
+    }
 
     expire_pending_selection(&mut tx, &job_id).await?;
     let existing_selection = sqlx::query_as::<_, SelectionRow>(
@@ -516,7 +533,8 @@ pub async fn select_worker(
     let selection = sqlx::query_as::<_, SelectionRow>(
         "INSERT INTO selections (id, job_id, request_id, worker_id, recruiter_id, status, \
          amount, currency, payment_expires_at) \
-         VALUES ($1, $2, $3, $4, $5, 'PENDING_PAYMENT', $6, 'INR', NOW() + INTERVAL '15 minutes') \
+         VALUES ($1, $2, $3, $4, $5, 'PENDING_PAYMENT', $6, 'INR', \
+         LEAST(NOW() + INTERVAL '60 minutes', $7)) \
          RETURNING id, job_id, request_id, worker_id, recruiter_id, status, amount, currency, payment_expires_at",
     )
     .bind(selection_id)
@@ -525,6 +543,7 @@ pub async fn select_worker(
     .bind(&request_row.worker_id)
     .bind(&user.id)
     .bind(job.pay_amount)
+    .bind(job.expires_at)
     .fetch_one(&mut *tx)
     .await
     .map_err(|error| {
@@ -540,6 +559,21 @@ pub async fn select_worker(
     )
     .bind(&request.request_id)
     .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    crate::notifications::create(
+        &mut tx,
+        &request_row.worker_id,
+        "SELECTION_PENDING_PAYMENT",
+        "You have been selected",
+        &format!(
+            "You were selected for \"{}\". The recruiter is completing payment.",
+            job.title
+        ),
+        &job_id,
+        Some(&request_row.request_id),
+        Some(&selection.id),
+    )
     .await
     .map_err(database_error)?;
     tx.commit().await.map_err(database_error)?;
@@ -572,6 +606,78 @@ pub async fn pending_selection(
     tx.commit().await.map_err(database_error)?;
 
     Ok(Json(PendingSelectionResponse { selection }))
+}
+
+pub async fn discard_pending_selection(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(job_id): Path<String>,
+) -> Result<Json<PendingSelectionResponse>, ApiError> {
+    let user = auth::required_user(&headers, &state)?;
+    let mut tx = state.pool.begin().await.map_err(database_error)?;
+    let job = find_job_for_update(&mut tx, &job_id).await?;
+    ensure_owner(&user, &job.recruiter_id)?;
+    expire_pending_selection(&mut tx, &job_id).await?;
+
+    let selection = sqlx::query_as::<_, SelectionRow>(
+        "SELECT id, job_id, request_id, worker_id, recruiter_id, status, amount, currency, \
+         payment_expires_at FROM selections WHERE job_id = $1 AND status = 'PENDING_PAYMENT' \
+         FOR UPDATE",
+    )
+    .bind(&job_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    let Some(selection) = selection else {
+        let confirmed = sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM selections WHERE job_id = $1 AND status = 'CONFIRMED')",
+        )
+        .bind(&job_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(database_error)?;
+        if confirmed {
+            return Err(ApiError::conflict(
+                "A confirmed selection cannot be discarded.",
+            ));
+        }
+        tx.commit().await.map_err(database_error)?;
+        return Ok(Json(PendingSelectionResponse { selection: None }));
+    };
+
+    if selection.payment_expires_at > Utc::now() + Duration::minutes(31) {
+        return Err(ApiError::conflict(
+            "This selection still has time to complete checkout.",
+        ));
+    }
+
+    sqlx::query(
+        "UPDATE selections SET status = 'CANCELLED', updated_at = NOW() \
+         WHERE id = $1 AND status = 'PENDING_PAYMENT'",
+    )
+    .bind(&selection.id)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    let reset_request = sqlx::query(
+        "UPDATE job_requests SET status = 'PENDING', updated_at = NOW() \
+         WHERE request_id = $1 AND job_id = $2 AND status = 'SELECTED_PENDING_PAYMENT'",
+    )
+    .bind(&selection.request_id)
+    .bind(&job_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+    if reset_request.rows_affected() != 1 {
+        return Err(ApiError::conflict(
+            "The selected application is no longer waiting for payment.",
+        ));
+    }
+
+    tx.commit().await.map_err(database_error)?;
+    Ok(Json(PendingSelectionResponse { selection: None }))
 }
 
 pub async fn active_jobs(
@@ -791,9 +897,10 @@ pub async fn withdraw_application(
     let user = auth::required_user(&headers, &state)?;
     let mut tx = state.pool.begin().await.map_err(database_error)?;
 
-    let request_row = sqlx::query_as::<_, (String, String)>(
-        "SELECT worker_id, status FROM job_requests \
-         WHERE request_id = $1 AND job_id = $2 FOR UPDATE",
+    let request_row = sqlx::query_as::<_, (String, String, String, String)>(
+        "SELECT r.worker_id, r.status, j.recruiter_id, j.title \
+         FROM job_requests r JOIN jobs j ON j.id = r.job_id \
+         WHERE r.request_id = $1 AND r.job_id = $2 FOR UPDATE OF r",
     )
     .bind(&request_id)
     .bind(&job_id)
@@ -801,13 +908,13 @@ pub async fn withdraw_application(
     .await
     .map_err(database_error)?
     .ok_or_else(ApiError::not_found)?;
-    let (worker_id, status) = request_row;
+    let (worker_id, status, recruiter_id, job_title) = request_row;
     if worker_id != user.id {
         return Err(ApiError::forbidden());
     }
-    if !matches!(status.as_str(), "PENDING" | "SELECTED_PENDING_PAYMENT") {
+    if status != "PENDING" {
         return Err(ApiError::conflict(
-            "Only pending applications can be cancelled.",
+            "A selection awaiting payment cannot be withdrawn.",
         ));
     }
 
@@ -818,6 +925,19 @@ pub async fn withdraw_application(
     .bind(&request_id)
     .bind(&job_id)
     .execute(&mut *tx)
+    .await
+    .map_err(database_error)?;
+
+    crate::notifications::create(
+        &mut tx,
+        &recruiter_id,
+        "APPLICATION_WITHDRAWN",
+        "Application withdrawn",
+        &format!("{} withdrew from \"{}\".", user.display_name, job_title),
+        &job_id,
+        Some(&request_id),
+        None,
+    )
     .await
     .map_err(database_error)?;
 
@@ -1461,15 +1581,57 @@ pub async fn payment_succeeded(
     .execute(&mut *tx)
     .await
     .map_err(database_error)?;
-    sqlx::query(
+    let rejected_applicants = sqlx::query_as::<_, (String, String)>(
         "UPDATE job_requests SET status = 'REJECTED', updated_at = NOW() \
-         WHERE job_id = $1 AND request_id <> $2 AND status = 'PENDING'",
+         WHERE job_id = $1 AND request_id <> $2 AND status = 'PENDING' \
+         RETURNING worker_id, request_id",
     )
     .bind(&selection.job_id)
     .bind(&selection.request_id)
-    .execute(&mut *tx)
+    .fetch_all(&mut *tx)
     .await
     .map_err(database_error)?;
+    crate::notifications::create(
+        &mut tx,
+        &selection.recruiter_id,
+        "SELECTION_CONFIRMED",
+        "Payment confirmed",
+        &format!(
+            "Payment is confirmed for \"{}\". The assignment is ready.",
+            job.title
+        ),
+        &selection.job_id,
+        Some(&selection.request_id),
+        Some(&selection.id),
+    )
+    .await
+    .map_err(database_error)?;
+    crate::notifications::create(
+        &mut tx,
+        &selection.worker_id,
+        "SELECTION_CONFIRMED",
+        "Your selection is confirmed",
+        &format!("Your assignment for \"{}\" is ready.", job.title),
+        &selection.job_id,
+        Some(&selection.request_id),
+        Some(&selection.id),
+    )
+    .await
+    .map_err(database_error)?;
+    for (worker_id, request_id) in rejected_applicants {
+        crate::notifications::create(
+            &mut tx,
+            &worker_id,
+            "APPLICATION_NOT_SELECTED",
+            "Application update",
+            &format!("Another applicant was selected for \"{}\".", job.title),
+            &selection.job_id,
+            Some(&request_id),
+            None,
+        )
+        .await
+        .map_err(database_error)?;
+    }
     sqlx::query("UPDATE jobs SET status = 'FILLED', updated_at = NOW() WHERE id = $1")
         .bind(&selection.job_id)
         .execute(&mut *tx)
@@ -1845,16 +2007,20 @@ async fn expire_pending_selection(
     tx: &mut Transaction<'_, Postgres>,
     job_id: &str,
 ) -> Result<(), ApiError> {
-    let expired_request_ids = sqlx::query_scalar::<_, String>(
+    let expired_selections = sqlx::query_as::<_, (String, String, String, String)>(
         "UPDATE selections SET status = 'EXPIRED', updated_at = NOW() \
          WHERE job_id = $1 AND status = 'PENDING_PAYMENT' AND payment_expires_at <= NOW() \
-         RETURNING request_id",
+         RETURNING request_id, worker_id, recruiter_id, id",
     )
     .bind(job_id)
     .fetch_all(&mut **tx)
     .await
     .map_err(database_error)?;
-    if !expired_request_ids.is_empty() {
+    if !expired_selections.is_empty() {
+        let expired_request_ids = expired_selections
+            .iter()
+            .map(|(request_id, _, _, _)| request_id.clone())
+            .collect::<Vec<_>>();
         sqlx::query(
             "UPDATE job_requests SET status = 'PENDING', updated_at = NOW() \
              WHERE status = 'SELECTED_PENDING_PAYMENT' AND request_id = ANY($1)",
@@ -1863,6 +2029,32 @@ async fn expire_pending_selection(
         .execute(&mut **tx)
         .await
         .map_err(database_error)?;
+        for (request_id, worker_id, recruiter_id, selection_id) in expired_selections {
+            crate::notifications::create(
+                tx,
+                &worker_id,
+                "SELECTION_EXPIRED",
+                "Selection payment window expired",
+                "The payment window expired. Check your applications for the latest status.",
+                job_id,
+                Some(&request_id),
+                Some(&selection_id),
+            )
+            .await
+            .map_err(database_error)?;
+            crate::notifications::create(
+                tx,
+                &recruiter_id,
+                "SELECTION_EXPIRED",
+                "Selection payment window expired",
+                "The payment window expired. You can select an applicant again if the job is open.",
+                job_id,
+                Some(&request_id),
+                Some(&selection_id),
+            )
+            .await
+            .map_err(database_error)?;
+        }
     }
     Ok(())
 }

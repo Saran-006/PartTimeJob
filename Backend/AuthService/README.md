@@ -5,16 +5,16 @@ It provides registration, login, and sanitized public profile discovery.
 
 ## Run the application
 
-1. Install Java 17+ and Maven.
-2. Copy `.env.example` to `.env` and set the Render database credentials. AuthService and ChatService use the Singapore database.
-3. Start the service from this directory:
+Configure the root `./.env` and start AuthService from the repository root:
 
 ```powershell
-mvn spring-boot:run
+docker compose up -d --build auth-service
 ```
 
-The service starts at `http://localhost:8081`. `schema.sql` creates the AuthService
-table on startup; Hibernate validates the resulting schema.
+The service starts at `http://localhost:8081`. Compose supplies the shared
+`JWT_SECRET` and AuthService's namespaced database settings. SQL initialization
+is disabled by default so startup uses the existing Render schema; Hibernate
+validates it.
 
 ## Test with Postman
 

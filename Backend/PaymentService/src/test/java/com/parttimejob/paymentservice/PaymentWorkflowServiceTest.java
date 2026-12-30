@@ -31,6 +31,9 @@ class PaymentWorkflowServiceTest {
     @Mock
     private MarketServiceClient marketServiceClient;
 
+    @Mock
+    private StripeCheckoutClient stripeCheckoutClient;
+
     private PaymentWorkflowService paymentWorkflowService;
 
     @BeforeEach
@@ -39,8 +42,7 @@ class PaymentWorkflowServiceTest {
                 paymentRepository,
                 transactionRepository,
                 marketServiceClient,
-                "http://127.0.0.1:8083/",
-                "http://localhost:3000"
+                stripeCheckoutClient
         );
     }
 
@@ -49,8 +51,13 @@ class PaymentWorkflowServiceTest {
         MarketSelection selection = pendingSelection();
         when(paymentRepository.findBySelectionId(selection.id())).thenReturn(Optional.empty());
         when(marketServiceClient.fetchPendingSelection(selection.id())).thenReturn(selection);
-        when(paymentRepository.save(any(Payment.class)))
+        when(paymentRepository.saveAndFlush(any(Payment.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
+        when(stripeCheckoutClient.createSession(any(Payment.class)))
+                .thenReturn(new StripeCheckoutSession(
+                        "cs_test_123",
+                        "https://checkout.stripe.com/c/pay/cs_test_123"
+                ));
 
         PaymentResponse response = paymentWorkflowService.createPayment("recruiter-1", selection.id());
 
@@ -60,8 +67,9 @@ class PaymentWorkflowServiceTest {
         assertThat(response.amount()).isEqualTo(12500);
         assertThat(response.payerId()).isEqualTo("recruiter-1");
         assertThat(response.payeeId()).isEqualTo("worker-1");
-        assertThat(response.checkoutUrl()).startsWith("http://127.0.0.1:8083/checkout/pay_");
+        assertThat(response.checkoutUrl()).isEqualTo("https://checkout.stripe.com/c/pay/cs_test_123");
         verify(marketServiceClient).fetchPendingSelection(selection.id());
+        verify(stripeCheckoutClient).createSession(any(Payment.class));
     }
 
     @Test
@@ -73,11 +81,23 @@ class PaymentWorkflowServiceTest {
         assertThatThrownBy(() -> paymentWorkflowService.createPayment("another-recruiter", selection.id()))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("Only the recruiter");
-        verify(paymentRepository, never()).save(any(Payment.class));
+        verify(paymentRepository, never()).saveAndFlush(any(Payment.class));
     }
 
     @Test
-    void payRecordsTheDemoTransactionAndNotifiesMarketService() {
+    void createPaymentRejectsASelectionWithLessThanThirtyOneMinutesRemaining() {
+        MarketSelection selection = pendingSelection(1800);
+        when(paymentRepository.findBySelectionId(selection.id())).thenReturn(Optional.empty());
+        when(marketServiceClient.fetchPendingSelection(selection.id())).thenReturn(selection);
+
+        assertThatThrownBy(() -> paymentWorkflowService.createPayment("recruiter-1", selection.id()))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("enough time remaining");
+        verify(stripeCheckoutClient, never()).createSession(any(Payment.class));
+    }
+
+    @Test
+    void reusesTheExistingStripeCheckoutSessionForTheSameSelection() {
         MarketSelection selection = pendingSelection();
         Payment payment = new Payment(
                 "pay_123",
@@ -88,18 +108,18 @@ class PaymentWorkflowServiceTest {
                 selection.workerId(),
                 selection.amount(),
                 selection.currency(),
-                "http://127.0.0.1:8083/checkout/pay_123",
+                "https://checkout.stripe.com/c/pay/cs_existing",
                 selection.paymentExpiresAt()
         );
-        when(paymentRepository.findByIdForUpdate(payment.getId())).thenReturn(Optional.of(payment));
-        when(marketServiceClient.fetchPendingSelection(selection.id())).thenReturn(selection);
-        when(paymentRepository.saveAndFlush(payment)).thenReturn(payment);
+        payment.attachCheckoutSession("cs_existing", payment.getCheckoutUrl());
+        when(paymentRepository.findBySelectionId(selection.id())).thenReturn(Optional.of(payment));
 
-        PaymentResponse response = paymentWorkflowService.pay(payment.getId());
+        PaymentResponse response = paymentWorkflowService.createPayment("recruiter-1", selection.id());
 
-        assertThat(response.status()).isEqualTo("SUCCEEDED");
-        verify(transactionRepository).save(any(PaymentTransaction.class));
-        verify(marketServiceClient).confirmPayment(any(PaymentSucceededEvent.class));
+        assertThat(response.status()).isEqualTo("PENDING");
+        assertThat(response.checkoutUrl()).isEqualTo(payment.getCheckoutUrl());
+        verify(stripeCheckoutClient, never()).createSession(any(Payment.class));
+        verify(marketServiceClient, never()).confirmPayment(any(PaymentSucceededEvent.class));
     }
 
     @Test
@@ -207,7 +227,7 @@ class PaymentWorkflowServiceTest {
                 5000,
                 "INR",
                 "http://127.0.0.1:8083/checkout/pay_other",
-                Instant.now().plusSeconds(600)
+                Instant.now().plusSeconds(3600)
         );
         when(paymentRepository.findBySelectionIdForUpdate(payment.getSelectionId()))
                 .thenReturn(Optional.of(payment));
@@ -285,7 +305,7 @@ class PaymentWorkflowServiceTest {
                 "http://127.0.0.1:8083/checkout/pay_settle",
                 Instant.now().plusSeconds(600)
         );
-        payment.markSucceeded(Instant.now(), "demo_ref");
+        payment.markSucceeded(Instant.now(), "cs_test_123");
         return payment;
     }
 
@@ -294,6 +314,10 @@ class PaymentWorkflowServiceTest {
     }
 
     private MarketSelection pendingSelection() {
+        return pendingSelection(3600);
+    }
+
+    private MarketSelection pendingSelection(long secondsUntilExpiry) {
         return new MarketSelection(
                 "selection-1",
                 "job-1",
@@ -303,7 +327,7 @@ class PaymentWorkflowServiceTest {
                 "PENDING_PAYMENT",
                 12500,
                 "INR",
-                Instant.now().plusSeconds(600)
+                Instant.now().plusSeconds(secondsUntilExpiry)
         );
     }
 }

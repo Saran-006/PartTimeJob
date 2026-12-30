@@ -101,7 +101,7 @@ public class Payment {
         this.amount = amount;
         this.currency = currency;
         this.status = "PENDING";
-        this.provider = "DEMO";
+        this.provider = "STRIPE";
         this.checkoutUrl = checkoutUrl;
         this.expiresAt = expiresAt;
         this.createdAt = Instant.now();
@@ -119,8 +119,25 @@ public class Payment {
         this.providerReference = providerReference;
     }
 
+    public void prepareStripeCheckout(Instant expiresAt) {
+        this.provider = "STRIPE";
+        this.providerReference = null;
+        this.checkoutUrl = null;
+        this.expiresAt = expiresAt;
+    }
+
+    public void attachCheckoutSession(String sessionId, String checkoutUrl) {
+        this.provider = "STRIPE";
+        this.providerReference = sessionId;
+        this.checkoutUrl = checkoutUrl;
+    }
+
     public void markExpired() {
         this.status = "EXPIRED";
+    }
+
+    public void markFailed() {
+        this.status = "FAILED";
     }
 
     public void settle(
@@ -172,6 +189,14 @@ public class Payment {
 
     public String getStatus() {
         return status;
+    }
+
+    public String getProvider() {
+        return provider;
+    }
+
+    public String getProviderReference() {
+        return providerReference;
     }
 
     public String getCheckoutUrl() {

@@ -3,12 +3,13 @@ import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import Avatar from '../components/Avatar';
 import FullPageHeader from '../components/FullPageHeader';
 import Icon from '../components/Icon';
+import LoadingBanner from '../components/LoadingBanner';
 import StatusBadge from '../components/StatusBadge';
 import RatingStars from '../components/RatingStars';
 import AssignmentReportForm from '../components/AssignmentReportForm';
-import { transactionHistoryResponse } from '../data/mockData';
 import { formatDate, formatDuration, formatPay } from '../utils/formatters';
 import { clearSession, updateUserProfile } from '../api/authService';
+import { getTransactionHistory } from '../api/paymentService';
 import {
   completeAssignment,
   getMyAssignments,
@@ -18,9 +19,11 @@ import {
 
 export default function AccountPage() {
   const {
+    apiError = '',
     activeJobs = { WORKING: { items: [] }, RECRUITING: { items: [] } },
     jobHistory = { items: [] },
     applications = { items: [] },
+    marketDataLoading = false,
     setApplications = () => {},
     profile = {
       id: '',
@@ -48,6 +51,9 @@ export default function AccountPage() {
   const [profileRatingLoaded, setProfileRatingLoaded] = useState(false);
   const [profileRatingError, setProfileRatingError] = useState('');
   const [completingAssignmentId, setCompletingAssignmentId] = useState('');
+  const [transactions, setTransactions] = useState([]);
+  const [transactionsLoading, setTransactionsLoading] = useState(true);
+  const [transactionError, setTransactionError] = useState('');
   const [currentTimeMs, setCurrentTimeMs] = useState(Date.now());
   const workingJobs = activeJobs.WORKING.items;
   const recruitingJobs = activeJobs.RECRUITING.items;
@@ -84,6 +90,30 @@ export default function AccountPage() {
           if (!cancelled) setProfileRatingError(error.message);
         });
     }
+    return () => { cancelled = true; };
+  }, [profile.id]);
+
+  useEffect(() => {
+    if (!profile.id) {
+      setTransactions([]);
+      setTransactionsLoading(false);
+      return undefined;
+    }
+
+    let cancelled = false;
+    setTransactionsLoading(true);
+    setTransactionError('');
+    setTransactions([]);
+    getTransactionHistory(0, 3)
+      .then((response) => {
+        if (!cancelled) setTransactions(response.items);
+      })
+      .catch((error) => {
+        if (!cancelled) setTransactionError(error.message);
+      })
+      .finally(() => {
+        if (!cancelled) setTransactionsLoading(false);
+      });
     return () => { cancelled = true; };
   }, [profile.id]);
 
@@ -167,6 +197,7 @@ export default function AccountPage() {
         </div>
 
         {notice && <div className="confirmation-banner"><Icon name="check" />{notice}</div>}
+        {apiError && <p className="auth-error" role="alert">{apiError}</p>}
 
         <section className="profile-card">
           <div className="profile-card__main">
@@ -261,7 +292,7 @@ export default function AccountPage() {
             <div><h3>Work completion</h3><p>Both participants confirm before a job is completed</p></div>
           </div>
           {assignmentError && <p className="assignment-confirmations__error" role="alert">{assignmentError}</p>}
-          {assignmentsLoading ? <p className="card-empty">Loading your assignments...</p> : (
+          {assignmentsLoading ? <LoadingBanner>Loading your assignments…</LoadingBanner> : assignmentError ? null : (
             myAssignments.filter((assignment) => assignment.status !== 'CANCELLED').length > 0
               ? myAssignments.filter((assignment) => assignment.status !== 'CANCELLED').map((assignment) => (
                 <div className="assignment-confirmation-row" key={assignment.assignment_id}>
@@ -352,8 +383,8 @@ export default function AccountPage() {
             <span className="account-list-card__icon account-list-card__icon--lavender"><Icon name="briefcase" /></span>
             <div><h3>My applications</h3><p>Requests you have sent to recruiters</p></div>
           </div>
-          {applications.items.length > 0 ? applications.items.map((application) => {
-            const cancellable = ['PENDING', 'SELECTED_PENDING_PAYMENT'].includes(application.status);
+          {marketDataLoading ? <LoadingBanner>Loading your applications…</LoadingBanner> : apiError ? null : applications.items.length > 0 ? applications.items.map((application) => {
+            const cancellable = application.status === 'PENDING';
             return (
               <div className="account-job-row application-row" key={application.request_id}>
                 <div className="account-job-row__main">
@@ -386,7 +417,7 @@ export default function AccountPage() {
               <span className="account-list-card__icon account-list-card__icon--mint"><Icon name="briefcase" /></span>
               <div><h3>Worked</h3><p>Jobs you’re doing for someone else</p></div>
             </div>
-            {workingJobs.length > 0 ? workingJobs.map((job) => (
+            {marketDataLoading ? <LoadingBanner>Loading your work…</LoadingBanner> : apiError ? null : workingJobs.length > 0 ? workingJobs.map((job) => (
               <Link className="account-job-row account-job-row--link" to={`/account/worked/${job.job_id}`} key={job.job_id}>
                 <div className="account-job-row__main">
                   <strong>{job.title}</strong>
@@ -404,7 +435,7 @@ export default function AccountPage() {
               <span className="account-list-card__icon account-list-card__icon--peach"><Icon name="user" /></span>
               <div><h3>Recruited</h3><p>Jobs you’ve posted and people who’ve joined</p></div>
             </div>
-            {recruitingJobs.length > 0 ? recruitingJobs.map((job) => (
+            {marketDataLoading ? <LoadingBanner>Loading your jobs…</LoadingBanner> : apiError ? null : recruitingJobs.length > 0 ? recruitingJobs.map((job) => (
               <Link className="account-job-row account-job-row--link" to="/account/recruited" key={job.job_id}>
                 <div className="account-job-row__main">
                   <strong>{job.title}</strong>
@@ -423,7 +454,9 @@ export default function AccountPage() {
             <div><h3>Job history</h3><p>Finished and closed work</p></div>
             <Link className="section-see-all" to="/account/history">See all <span aria-hidden="true">›</span></Link>
           </div>
-          {jobHistory.items.slice(0, 3).map((item) => (
+          {marketDataLoading ? <LoadingBanner>Loading job history…</LoadingBanner> : apiError ? null : jobHistory.items.length === 0 ? (
+            <p className="card-empty">No completed jobs yet.</p>
+          ) : jobHistory.items.slice(0, 3).map((item) => (
             <details className="history-row" key={item.assignment_id}>
               <summary>
                 <span>
@@ -460,13 +493,18 @@ export default function AccountPage() {
         <section className="account-history-card">
           <div className="account-list-card__heading">
             <span className="account-list-card__icon account-list-card__icon--yellow"><span>₹</span></span>
-            <div><h3>Transaction history</h3><p>Sample PaymentService records until the real service is connected</p></div>
+            <div><h3>Transaction history</h3><p>Latest payments and refunds</p></div>
             <Link className="section-see-all" to="/account/transactions">See all <span aria-hidden="true">›</span></Link>
           </div>
-          {transactionHistoryResponse.items.slice(0, 3).map((transaction) => {
+          {transactionsLoading && <p className="card-empty">Loading transactions...</p>}
+          {!transactionsLoading && transactionError && <p className="card-empty" role="alert">{transactionError}</p>}
+          {!transactionsLoading && !transactionError && transactions.length === 0 && (
+            <p className="card-empty">No transactions yet.</p>
+          )}
+          {!transactionsLoading && !transactionError && transactions.map((transaction) => {
             const historyJob = jobHistory.items.find((job) => job.job_id === transaction.job_id);
-            const participation = historyJob?.role === 'WORKER' ? 'Worked' : 'Recruited';
-            const participationTone = historyJob?.role === 'WORKER' ? 'green' : 'lavender';
+            const participation = transaction.role === 'WORKER' ? 'Worked' : 'Recruited';
+            const participationTone = transaction.role === 'WORKER' ? 'green' : 'lavender';
             return (
               <details className="history-row transaction-row" key={transaction.id}>
                 <summary>

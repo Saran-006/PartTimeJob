@@ -8,12 +8,10 @@ import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
-import static org.hamcrest.Matchers.containsString;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.view;
 
 @WebMvcTest(CheckoutController.class)
 @AutoConfigureMockMvc(addFilters = false)
@@ -26,21 +24,12 @@ class CheckoutControllerTest {
     private PaymentWorkflowService paymentWorkflowService;
 
     @Test
-    void rendersTheDemoCheckoutPage() throws Exception {
-        when(paymentWorkflowService.getCheckout("pay_demo"))
-                .thenReturn(new PaymentCheckoutView(
-                        "pay_demo",
-                        "₹125.00",
-                        "INR",
-                        "PENDING",
-                        "19 Dec 2026, 10:00 PM",
-                        "http://localhost:3000"
-                ));
+    void redirectsToStripeHostedCheckout() throws Exception {
+        when(paymentWorkflowService.getCheckoutUrl("pay_test"))
+                .thenReturn("https://checkout.stripe.com/c/pay/cs_test_123");
 
-        mockMvc.perform(get("/checkout/pay_demo"))
-                .andExpect(status().isOk())
-                .andExpect(view().name("checkout"))
-                .andExpect(content().string(containsString("₹125.00")))
-                .andExpect(content().string(containsString("Pay (demo)")));
+        mockMvc.perform(get("/checkout/pay_test"))
+                .andExpect(status().is3xxRedirection())
+                .andExpect(header().string("Location", "https://checkout.stripe.com/c/pay/cs_test_123"));
     }
 }

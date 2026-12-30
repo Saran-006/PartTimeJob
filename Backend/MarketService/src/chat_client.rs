@@ -32,7 +32,7 @@ pub async fn create_chat(
         user_two_id: worker_id.to_owned(),
         expires_at_epoch_ms: expires_at.timestamp_millis(),
     });
-    request.set_timeout(Duration::from_secs(5));
+    request.set_timeout(Duration::from_secs(20));
     request.metadata_mut().insert(
         "x-internal-token",
         config

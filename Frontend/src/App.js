@@ -10,6 +10,7 @@ import CreateJobPage from './pages/CreateJobPage';
 import HomePage from './pages/HomePage';
 import JobDetailPage from './pages/JobDetailPage';
 import PaymentPage from './pages/PaymentPage';
+import NotificationsPage from './pages/NotificationsPage';
 import StaticInfoPage from './pages/StaticInfoPage';
 import LoginPage from './pages/LoginPage';
 import RegisterPage from './pages/RegisterPage';
@@ -27,7 +28,10 @@ import {
   getJob,
   getJobHistory,
   getMyApplications,
+  listNotifications,
   listJobs,
+  markAllNotificationsRead as markAllNotificationsReadRequest,
+  markNotificationRead as markNotificationReadRequest,
 } from './api/marketService';
 import { getCurrentUser, getSession, isSessionValid } from './api/authService';
 import { createChatSocket, listChats, markChatRead } from './api/chatService';
@@ -95,7 +99,72 @@ function AppLayout() {
   });
   const [jobHistory, setJobHistory] = useState({ items: [], next_cursor: null });
   const [applications, setApplications] = useState({ items: [] });
+  const [notifications, setNotifications] = useState({ items: [], unread_count: 0 });
+  const [notificationsLoading, setNotificationsLoading] = useState(true);
+  const [notificationsError, setNotificationsError] = useState('');
+  const notificationsRequestRef = useRef(0);
+  const [marketDataLoading, setMarketDataLoading] = useState(true);
+  const [chatsLoading, setChatsLoading] = useState(true);
   const conversationIds = conversations.map((conversation) => conversation.id).join(',');
+
+  const refreshNotifications = useCallback(async () => {
+    const requestId = ++notificationsRequestRef.current;
+    setNotificationsLoading(true);
+    try {
+      const response = await listNotifications();
+      if (notificationsRequestRef.current !== requestId) return;
+      setNotifications({
+        items: response.items || [],
+        unread_count: response.unread_count || 0,
+      });
+      setNotificationsError('');
+    } catch (error) {
+      if (notificationsRequestRef.current === requestId) {
+        setNotificationsError(error.message);
+      }
+    } finally {
+      if (notificationsRequestRef.current === requestId) {
+        setNotificationsLoading(false);
+      }
+    }
+  }, []);
+
+  const markNotificationRead = useCallback(async (notificationId) => {
+    const updated = await markNotificationReadRequest(notificationId);
+    setNotifications((current) => {
+      const wasUnread = current.items.some(
+        (item) => item.id === notificationId && !item.read_at,
+      );
+      return {
+        ...current,
+        items: current.items.map((item) => (
+          item.id === notificationId ? updated : item
+        )),
+        unread_count: Math.max(0, current.unread_count - (wasUnread ? 1 : 0)),
+      };
+    });
+    return updated;
+  }, []);
+
+  const markAllNotificationsRead = useCallback(async () => {
+    await markAllNotificationsReadRequest();
+    await refreshNotifications();
+  }, [refreshNotifications]);
+
+  useEffect(() => {
+    if (!isSessionValid()) {
+      setNotifications({ items: [], unread_count: 0 });
+      setNotificationsError('');
+      setNotificationsLoading(false);
+      return undefined;
+    }
+    refreshNotifications();
+    const timer = window.setInterval(refreshNotifications, 30000);
+    return () => {
+      window.clearInterval(timer);
+      notificationsRequestRef.current += 1;
+    };
+  }, [location.pathname, refreshNotifications]);
 
   useEffect(() => {
     let cancelled = false;
@@ -151,6 +220,8 @@ function AppLayout() {
           setJobDetails([]);
           setApiError(error.message);
         }
+      } finally {
+        if (!cancelled) setMarketDataLoading(false);
       }
     }
 
@@ -168,9 +239,11 @@ function AppLayout() {
         setConversations([]);
         setMessages({});
         setChatsError('');
+        setChatsLoading(false);
         return;
       }
 
+      setChatsLoading(true);
       try {
         const response = await listChats();
         if (cancelled) return;
@@ -181,6 +254,8 @@ function AppLayout() {
           setConversations([]);
           setChatsError(error.message);
         }
+      } finally {
+        if (!cancelled) setChatsLoading(false);
       }
     }
 
@@ -286,10 +361,11 @@ function AppLayout() {
     )));
   }, []);
 
-  const showBottomNav = location.pathname === '/' || location.pathname === '/chats';
+  const showBottomNav = ['/', '/chats', '/notifications'].includes(location.pathname);
   const pageData = {
     apiError,
     chatConnected,
+    chatsLoading,
     chatsError,
     clearChatUnread,
     conversations,
@@ -302,6 +378,12 @@ function AppLayout() {
     jobs,
     jobDetails,
     messages,
+    marketDataLoading,
+    markAllNotificationsRead,
+    markNotificationRead,
+    notifications,
+    notificationsLoading,
+    notificationsError,
     profile,
     requestStatuses,
     searchTerm,
@@ -317,12 +399,13 @@ function AppLayout() {
     setApplications,
     setConversations,
     sendChatMessage,
+    refreshNotifications,
   };
 
   return (
     <div className="app-shell">
       <Outlet context={pageData} />
-      {showBottomNav && <BottomNav />}
+      {showBottomNav && <BottomNav unreadCount={notifications.unread_count} />}
     </div>
   );
 }
@@ -348,6 +431,7 @@ export default function App() {
             <Route path="/account/worked/:jobId" element={<WorkedJobPage />} />
             <Route path="/chats" element={<ChatsPage />} />
             <Route path="/chats/:chatId" element={<ChatPage />} />
+            <Route path="/notifications" element={<NotificationsPage />} />
             <Route path="/payments/:paymentId" element={<PaymentPage />} />
           </Route>
           <Route path="/support" element={<StaticInfoPage page="support" />} />

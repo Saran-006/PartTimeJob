@@ -17,15 +17,19 @@ pub async fn expire_stale_records(pool: &PgPool) -> Result<(), sqlx::Error> {
     .await?;
 
     for job_id in job_ids {
-        let expired_request_ids = sqlx::query_scalar::<_, String>(
+        let expired_selections = sqlx::query_as::<_, (String, String, String, String)>(
             "UPDATE selections SET status = 'EXPIRED', updated_at = NOW() \
              WHERE job_id = $1 AND status = 'PENDING_PAYMENT' AND payment_expires_at <= NOW() \
-             RETURNING request_id",
+             RETURNING request_id, worker_id, recruiter_id, id",
         )
         .bind(&job_id)
         .fetch_all(&mut *tx)
         .await?;
-        if !expired_request_ids.is_empty() {
+        if !expired_selections.is_empty() {
+            let expired_request_ids = expired_selections
+                .iter()
+                .map(|(request_id, _, _, _)| request_id.clone())
+                .collect::<Vec<_>>();
             sqlx::query(
                 "UPDATE job_requests SET status = 'PENDING', updated_at = NOW() \
                  WHERE status = 'SELECTED_PENDING_PAYMENT' AND request_id = ANY($1)",
@@ -33,6 +37,30 @@ pub async fn expire_stale_records(pool: &PgPool) -> Result<(), sqlx::Error> {
             .bind(expired_request_ids)
             .execute(&mut *tx)
             .await?;
+            for (request_id, worker_id, recruiter_id, selection_id) in expired_selections {
+                crate::notifications::create(
+                    &mut tx,
+                    &worker_id,
+                    "SELECTION_EXPIRED",
+                    "Selection payment window expired",
+                    "The payment window expired. Check your applications for the latest status.",
+                    &job_id,
+                    Some(&request_id),
+                    Some(&selection_id),
+                )
+                .await?;
+                crate::notifications::create(
+                    &mut tx,
+                    &recruiter_id,
+                    "SELECTION_EXPIRED",
+                    "Selection payment window expired",
+                    "The payment window expired. You can select an applicant again if the job is open.",
+                    &job_id,
+                    Some(&request_id),
+                    Some(&selection_id),
+                )
+                .await?;
+            }
         }
         sqlx::query(
             "UPDATE jobs SET status = 'EXPIRED', updated_at = NOW() \

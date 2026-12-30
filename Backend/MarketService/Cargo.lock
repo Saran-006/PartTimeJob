@@ -1006,7 +1006,6 @@ dependencies = [
  "axum 0.8.9",
  "base64",
  "chrono",
- "dotenvy",
  "hmac",
  "prost",
  "protoc-bin-vendored",

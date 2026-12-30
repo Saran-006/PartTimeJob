@@ -3,9 +3,15 @@ import { Link, useOutletContext } from 'react-router-dom';
 import Avatar from '../components/Avatar';
 import ConversationRow from '../components/ConversationRow';
 import Icon from '../components/Icon';
+import LoadingBanner from '../components/LoadingBanner';
 
 export default function ChatsPage() {
-  const { conversations, profile, chatsError } = useOutletContext();
+  const {
+    chatsError,
+    chatsLoading = false,
+    conversations,
+    profile,
+  } = useOutletContext();
   const [query, setQuery] = useState('');
 
   const filteredConversations = useMemo(() => {
@@ -34,7 +40,7 @@ export default function ChatsPage() {
             <span className="eyebrow eyebrow--muted">Keep the conversation going</span>
             <h1>Your chats</h1>
           </div>
-          <span className="quiet-count">{conversations.length} conversations</span>
+          <span className="quiet-count">{chatsLoading ? 'Loading…' : `${conversations.length} conversations`}</span>
         </div>
         {chatsError && <p className="auth-error" role="alert">{chatsError}</p>}
         <label className="search-field chats-search">
@@ -47,19 +53,21 @@ export default function ChatsPage() {
           />
         </label>
 
-        {filteredConversations.length > 0 ? (
+        {chatsLoading ? (
+          <LoadingBanner>Loading conversations…</LoadingBanner>
+        ) : filteredConversations.length > 0 ? (
           <div className="conversation-list">
             {filteredConversations.map((conversation) => (
               <ConversationRow key={conversation.id} conversation={conversation} />
             ))}
           </div>
-        ) : (
+        ) : !chatsError ? (
           <div className="empty-state empty-state--chats">
             <span className="empty-state__icon"><Icon name="message" size={24} /></span>
             <h3>{query ? 'No conversations found' : 'Your chats will show up here'}</h3>
             <p>{query ? 'Try a different name or job title.' : 'Once you connect with someone about a job, you can chat here.'}</p>
           </div>
-        )}
+        ) : null}
       </section>
     </main>
   );

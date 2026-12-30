@@ -6,14 +6,8 @@ import FullPageHeader from '../components/FullPageHeader';
 import Icon from '../components/Icon';
 import StatusBadge from '../components/StatusBadge';
 import { getPayment } from '../api/paymentService';
-import { apiBaseUrl } from '../api/apiHost';
 import { jobRequestsByJob } from '../data/mockData';
 import { formatPay } from '../utils/formatters';
-
-function getNetworkCheckoutUrl(checkoutUrl) {
-  const url = new URL(checkoutUrl);
-  return new URL(`${url.pathname}${url.search}${url.hash}`, apiBaseUrl).toString();
-}
 
 export default function PaymentPage() {
   const { paymentId } = useParams();
@@ -33,9 +27,7 @@ export default function PaymentPage() {
   const currency = payment?.currency || selection?.currency || job?.currency || 'INR';
   const status = payment?.status || selection?.status || 'PENDING';
   const isPending = status === 'PENDING';
-  const checkoutUrl = payment?.checkout_url
-    ? getNetworkCheckoutUrl(payment.checkout_url)
-    : null;
+  const checkoutUrl = payment?.checkout_url || null;
   const statusTone = status === 'SUCCEEDED' ? 'green' : isPending ? 'yellow' : 'muted';
   const backTo = job ? `/account/active/recruiting/${job.id}` : '/account';
 
@@ -85,7 +77,7 @@ export default function PaymentPage() {
         <div className="payment-heading">
           <span className="eyebrow eyebrow--muted">One last step</span>
           <h1>Review payment</h1>
-          <p>Scan the QR code to open the demo checkout on another device.</p>
+          <p>Complete payment securely with Stripe Checkout.</p>
         </div>
 
         <section className="payment-card">
@@ -116,10 +108,10 @@ export default function PaymentPage() {
           {isPending && checkoutUrl && (
             <div className="payment-qr-container">
               <QRCodeSVG value={checkoutUrl} size={196} level="M" includeMargin />
-              <strong>Scan to open demo checkout</strong>
-              <p>This simulates payment only. No real money is charged.</p>
+              <strong>Scan to open Stripe Checkout</strong>
+              <p>Your payment is processed by Stripe. This page updates after Stripe confirms it.</p>
               <a className="button button--primary payment-open-checkout" href={checkoutUrl} target="_blank" rel="noreferrer">
-                Open checkout on this device <span aria-hidden="true">→</span>
+                Continue to Stripe checkout <span aria-hidden="true">→</span>
               </a>
             </div>
           )}
@@ -127,7 +119,13 @@ export default function PaymentPage() {
           {status === 'SUCCEEDED' && (
             <div className="payment-notice payment-notice--success">
               <span className="payment-notice__icon"><Icon name="check" size={18} /></span>
-              <p><strong>Demo payment confirmed.</strong> The worker has been accepted and a recruiter-worker chat is ready.</p>
+              <p><strong>Payment confirmed.</strong> The worker has been accepted and a recruiter-worker chat is ready.</p>
+            </div>
+          )}
+          {status === 'FAILED' && (
+            <div className="payment-notice" role="status">
+              <span className="payment-notice__icon"><Icon name="close" size={18} /></span>
+              <p><strong>Payment was not completed.</strong> Return to applicants and create a new selection to try again.</p>
             </div>
           )}
           {status === 'EXPIRED' && (

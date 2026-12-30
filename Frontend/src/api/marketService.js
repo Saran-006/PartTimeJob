@@ -116,6 +116,14 @@ export function getPendingSelection(jobId, profile = demoProfile) {
   });
 }
 
+export function discardPendingSelection(jobId, profile = demoProfile) {
+  return request(`/api/jobs/${encodeURIComponent(jobId)}/selections/pending`, {
+    method: 'DELETE',
+    role: 'RECRUITER',
+    profile,
+  });
+}
+
 export function getActiveJobs(role, profile = demoProfile) {
   return request(`/api/users/me/active-jobs?role=${role}`, {
     role,
@@ -134,6 +142,26 @@ export function getMyApplications(profile = demoProfile) {
   return request('/api/users/me/applications?limit=50', {
     role: 'WORKER',
     profile,
+  });
+}
+
+export function listNotifications(limit = 50) {
+  return request(`/api/notifications?limit=${encodeURIComponent(limit)}`, {
+    role: 'WORKER',
+  });
+}
+
+export function markNotificationRead(notificationId) {
+  return request(`/api/notifications/${encodeURIComponent(notificationId)}/read`, {
+    method: 'POST',
+    role: 'WORKER',
+  });
+}
+
+export function markAllNotificationsRead() {
+  return request('/api/notifications/read-all', {
+    method: 'POST',
+    role: 'WORKER',
   });
 }
 

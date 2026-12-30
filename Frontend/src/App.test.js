@@ -31,6 +31,12 @@ beforeEach(() => {
   ));
   jest.spyOn(marketService, 'getJobHistory').mockResolvedValue({ items: [], next_cursor: null });
   jest.spyOn(marketService, 'getMyApplications').mockResolvedValue({ items: [] });
+  jest.spyOn(marketService, 'listNotifications').mockResolvedValue({ items: [], unread_count: 0 });
+  jest.spyOn(marketService, 'markNotificationRead').mockImplementation(async (notificationId) => ({
+    id: notificationId,
+    read_at: new Date().toISOString(),
+  }));
+  jest.spyOn(marketService, 'markAllNotificationsRead').mockResolvedValue({ updated_count: 0 });
   jest.spyOn(marketService, 'getMyAssignments').mockResolvedValue({ items: [] });
   jest.spyOn(marketService, 'getMyWorkSubmissions').mockResolvedValue({ items: [] });
   jest.spyOn(marketService, 'getPublicUserRating').mockResolvedValue({ average: 0, count: 0 });
@@ -78,6 +84,7 @@ test('does not show sample jobs while MarketService is unavailable', async () =>
   render(<App />);
 
   expect(screen.queryByText('Help us refresh our café menu')).not.toBeInTheDocument();
+  expect(screen.getByText('Loading open opportunities…')).toBeInTheDocument();
 
   await act(async () => {
     rejectListJobs(new Error('Network unavailable'));
@@ -85,7 +92,16 @@ test('does not show sample jobs while MarketService is unavailable', async () =>
 
   expect(await screen.findByText(/Could not load MarketService: Network unavailable/))
     .toBeInTheDocument();
-  expect(screen.getByText('Nothing here right now')).toBeInTheDocument();
+  expect(screen.queryByText('Nothing here right now')).not.toBeInTheDocument();
+});
+
+test('shows an empty state after the jobs request succeeds with no results', async () => {
+  marketService.listJobs.mockResolvedValue({ items: [], next_cursor: null, has_more: false });
+
+  render(<App />);
+
+  expect(screen.getByText('Loading open opportunities…')).toBeInTheDocument();
+  expect(await screen.findByText('Nothing here right now')).toBeInTheDocument();
 });
 
 test('shows open jobs and filters them by search text', async () => {
@@ -185,6 +201,75 @@ test('requires a login before opening chats', () => {
 
   fireEvent.click(screen.getByRole('link', { name: /Chats/i }));
   expect(screen.getByRole('heading', { name: 'Log in to your account' })).toBeInTheDocument();
+});
+
+test('shows new application notifications and lets the user mark one as read', async () => {
+  authenticate();
+  marketService.listNotifications.mockResolvedValue({
+    unread_count: 1,
+    items: [{
+      id: 'notification-1',
+      event_type: 'NEW_APPLICATION',
+      title: 'New application',
+      message: 'A worker applied for “Design a flyer”.',
+      job_id: 'job-505',
+      request_id: 'request-1',
+      selection_id: null,
+      created_at: new Date().toISOString(),
+      read_at: null,
+    }],
+  });
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('link', { name: /Notifications, 1 unread/i }));
+  expect(await screen.findByRole('heading', { name: 'Notifications' })).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole('button', { name: 'Mark as read' }));
+
+  await waitFor(() => {
+    expect(marketService.markNotificationRead).toHaveBeenCalledWith('notification-1');
+    expect(screen.getByRole('link', { name: 'Notifications' })).toBeInTheDocument();
+  });
+});
+
+test('marks all unread notifications as read with one action', async () => {
+  authenticate();
+  const unreadNotifications = {
+    unread_count: 2,
+    items: ['notification-1', 'notification-2'].map((id) => ({
+      id,
+      event_type: 'NEW_APPLICATION',
+      title: 'New application',
+      message: 'A worker applied for “Design a flyer”.',
+      job_id: 'job-505',
+      request_id: `${id}-request`,
+      selection_id: null,
+      created_at: new Date().toISOString(),
+      read_at: null,
+    })),
+  };
+  marketService.listNotifications
+    .mockResolvedValueOnce(unreadNotifications)
+    .mockResolvedValueOnce(unreadNotifications)
+    .mockResolvedValueOnce({
+      unread_count: 0,
+      items: unreadNotifications.items.map((item) => ({
+        ...item,
+        read_at: new Date().toISOString(),
+      })),
+    });
+  marketService.markAllNotificationsRead.mockResolvedValue({ updated_count: 2 });
+  render(<App />);
+
+  fireEvent.click(await screen.findByRole('link', { name: /Notifications, 2 unread/i }));
+  const markAllButton = await screen.findByRole('button', { name: 'Mark all as read' });
+  await waitFor(() => expect(markAllButton).toBeEnabled());
+  fireEvent.click(markAllButton);
+
+  await waitFor(() => {
+    expect(marketService.markAllNotificationsRead).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Mark all as read' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mark as read' })).not.toBeInTheDocument();
+  });
 });
 
 test('keeps a selected applicant pending on the payment page', async () => {

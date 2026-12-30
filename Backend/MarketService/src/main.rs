@@ -1,5 +1,5 @@
+use std::error::Error;
 use std::time::Duration;
-use std::{error::Error, path::Path};
 
 use market_service::{config::Config, db, grpc, router, state::AppState};
 use sqlx::postgres::PgPoolOptions;
@@ -7,8 +7,6 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    load_dotenv()?;
-
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -58,14 +56,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;
-
-    Ok(())
-}
-
-fn load_dotenv() -> Result<(), dotenvy::Error> {
-    if Path::new(".env").exists() {
-        dotenvy::dotenv()?;
-    }
 
     Ok(())
 }

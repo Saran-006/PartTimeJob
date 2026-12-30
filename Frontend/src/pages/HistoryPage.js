@@ -2,10 +2,15 @@ import { Link, useOutletContext } from 'react-router-dom';
 import FullPageHeader from '../components/FullPageHeader';
 import Icon from '../components/Icon';
 import StatusBadge from '../components/StatusBadge';
+import LoadingBanner from '../components/LoadingBanner';
 import { formatDate, formatPay } from '../utils/formatters';
 
 export default function HistoryPage() {
-  const { jobHistory = { items: [] } } = useOutletContext();
+  const {
+    apiError = '',
+    jobHistory = { items: [] },
+    marketDataLoading = false,
+  } = useOutletContext();
 
   return (
     <main className="focused-page">
@@ -17,7 +22,11 @@ export default function HistoryPage() {
           <p>See every job you worked on or recruited for.</p>
         </div>
         <section className="account-history-card">
-          {jobHistory.items.length > 0 ? jobHistory.items.map((item) => (
+          {marketDataLoading ? (
+            <LoadingBanner>Loading job history…</LoadingBanner>
+          ) : apiError ? (
+            <p className="card-empty" role="alert">{apiError}</p>
+          ) : jobHistory.items.length > 0 ? jobHistory.items.map((item) => (
             <details className="history-row" key={item.assignment_id}>
               <summary>
                 <span>

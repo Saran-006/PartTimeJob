@@ -25,7 +25,16 @@ pub fn build(state: AppState) -> Router {
         .route("/api/jobs/{job_id}/selections", post(routes::select_worker))
         .route(
             "/api/jobs/{job_id}/selections/pending",
-            get(routes::pending_selection),
+            get(routes::pending_selection).delete(routes::discard_pending_selection),
+        )
+        .route("/api/notifications", get(crate::notifications::list))
+        .route(
+            "/api/notifications/read-all",
+            post(crate::notifications::mark_all_read),
+        )
+        .route(
+            "/api/notifications/{notification_id}/read",
+            post(crate::notifications::mark_read),
         )
         .route("/api/users/me/active-jobs", get(routes::active_jobs))
         .route("/api/users/me/job-history", get(routes::job_history))

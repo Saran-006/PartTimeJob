@@ -3,11 +3,19 @@ import { Link, useNavigate, useOutletContext } from 'react-router-dom';
 import Avatar from '../components/Avatar';
 import Icon from '../components/Icon';
 import JobCard from '../components/JobCard';
+import LoadingBanner from '../components/LoadingBanner';
 
 const modes = ['All jobs', 'Remote', 'On-site'];
 
 export default function HomePage() {
-  const { jobs, profile, searchTerm, setSearchTerm, apiError } = useOutletContext();
+  const {
+    apiError,
+    jobs,
+    marketDataLoading = false,
+    profile,
+    searchTerm,
+    setSearchTerm,
+  } = useOutletContext();
   const [debouncedSearch, setDebouncedSearch] = useState(searchTerm);
   const [workMode, setWorkMode] = useState('All jobs');
   const navigate = useNavigate();
@@ -89,7 +97,7 @@ export default function HomePage() {
           <div className="section-heading" id="job-list">
             <div>
               <span className="eyebrow eyebrow--muted">A good place to start</span>
-              <h2>Open opportunities <span className="count-pill">{visibleJobs.length}</span></h2>
+              <h2>Open opportunities <span className="count-pill">{marketDataLoading ? '…' : visibleJobs.length}</span></h2>
             </div>
             <button className="text-button" type="button" onClick={() => setWorkMode('All jobs')}>
               See all <span aria-hidden="true">→</span>
@@ -109,7 +117,9 @@ export default function HomePage() {
             ))}
           </div>
 
-          {visibleJobs.length > 0 ? (
+          {marketDataLoading ? (
+            <LoadingBanner>Loading open opportunities…</LoadingBanner>
+          ) : apiError ? null : visibleJobs.length > 0 ? (
             <div className="job-grid">
               {visibleJobs.map((job) => <JobCard key={job.id} job={job} />)}
             </div>

@@ -5,10 +5,14 @@ It uses Axum for HTTP routes, SQLx for direct PostgreSQL queries, and a small se
 
 ## Run locally
 
-1. Copy `.env.example` to `.env` and set the Render Oregon database URL and credentials.
-2. Keep `CHAT_INTERNAL_TOKEN` synchronized with ChatService and `PAYMENT_SERVICE_SECRET`
-   synchronized with PaymentService.
-3. From this folder, run `cargo run`.
+Configure the root `./.env` and start MarketService from the repository root:
+
+```powershell
+docker compose up -d --build market-service nginx
+```
+
+Compose supplies MarketService's database and service settings, including the
+shared `JWT_SECRET`, `CHAT_INTERNAL_TOKEN`, and `PAYMENT_SERVICE_SECRET`.
 
 ## Test endpoints
 
@@ -34,7 +38,8 @@ $env:PGPASSWORD='psql123'
 & 'D:\myapp\psql\bin\psql.exe' --host=127.0.0.1 --port=5005 --username=postgres --dbname=market_db --file=scripts\seed-data.sql
 ```
 
-The service applies SQL migrations at startup and listens on `127.0.0.1:8081` by default. Change `APP_ADDRESS` to use another address.
+The service applies versioned SQL migrations at startup and listens on
+`0.0.0.0:8082` in Docker. Configure its address with `MARKET_APP_ADDRESS`.
 Run `cargo test` for the unit tests and `cargo fmt --check` to verify formatting.
 
 ## Trust boundary
@@ -54,7 +59,9 @@ The same `CHAT_INTERNAL_TOKEN` authenticates ChatService's internal assignment-r
 | GET, PATCH | `/api/jobs/{job_id}` | Read or update a job |
 | POST | `/api/jobs/{job_id}/close` | Cancel an open job |
 | GET, POST | `/api/jobs/{job_id}/requests` | Review requests or request a job |
-| POST | `/api/jobs/{job_id}/selections` | Select a worker; selection stays pending until payment is verified |
+| POST | `/api/jobs/{job_id}/selections` | Select a worker; creates a 60-minute pending-payment selection |
+| GET | `/api/notifications` | List the signed-in user's recent application and selection notifications |
+| POST | `/api/notifications/{notification_id}/read` | Mark one of the signed-in user's notifications as read |
 | GET | `/api/users/me/active-jobs?role=WORKING\|RECRUITING` | List a user's active jobs |
 | GET | `/api/users/me/job-history` | List completed or cancelled assignments |
 | GET | `/api/users/me/assignments` | List assignments and each participant's completion/rating state |
@@ -77,3 +84,7 @@ Ratings are stored per completed assignment and participant. Public averages inc
 Workers can submit a summary and an image (JPG, PNG, WebP, or GIF, up to 1 MB) once half the job's estimated duration has passed. Recruiters review submissions from Account → Recruited jobs. Approval confirms the recruiter's completion; the worker's submission is their confirmation. Requesting changes requires feedback and lets the worker resubmit.
 
 Payment confirmation, assignment creation, and the `assignment.confirmed` outbox event are committed in one database transaction. A dispatcher can deliver the durable event to ChatService once its internal delivery endpoint is agreed. The service never marks a worker accepted before the signed internal payment event is verified.
+
+Application creation, withdrawal, selection, payment confirmation, and rejection
+notifications are stored in the same transaction as their corresponding state
+changes. Notification reads are scoped to the authenticated user.

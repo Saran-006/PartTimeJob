@@ -359,29 +359,3 @@ export const jobHistoryResponse = {
   ],
   next_cursor: null,
 };
-
-export const transactionHistoryResponse = {
-  items: [
-    {
-      id: 'txn-1001',
-      payment_id: 'pay-601',
-      job_id: 'job-220',
-      type: 'JOB_PAYMENT',
-      amount: 80000,
-      currency: 'INR',
-      status: 'SUCCEEDED',
-      created_at: '2026-11-20T15:00:00Z',
-    },
-    {
-      id: 'txn-1002',
-      payment_id: 'pay-602',
-      job_id: 'job-221',
-      type: 'REFUND',
-      amount: 50000,
-      currency: 'INR',
-      status: 'REFUNDED',
-      created_at: '2026-10-03T15:00:00Z',
-    },
-  ],
-  next_cursor: null,
-};
