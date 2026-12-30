@@ -11,7 +11,7 @@ name: CI, Push to ECR, and Deploy to AWS
 #   ECR_REPOSITORY      ECR repository URI (secret) or repository name
 #   ECR_PREFIX          legacy repository-name variable
 #   DEPLOY_DIR          (optional, defaults to /opt/parttimejob)
-#   SSM_ENV_PARAMETER_PREFIX (optional, defaults to /parttimejob/production)
+#   SSM_ENV_PARAMETER_PREFIX (optional, defaults to /parttimejob/partTime)
 #   REACT_APP_API_HOST  (optional, leave empty for same-origin behind Nginx/ALB)
 
 on:
@@ -31,7 +31,7 @@ env:
   AWS_REGION: ${{ vars.AWS_REGION || 'ap-south-1' }}
   AWS_ACCOUNT_ID: ${{ vars.AWS_ACCOUNT_ID || '' }}
   DEPLOY_DIR: ${{ vars.DEPLOY_DIR || '/opt/parttimejob' }}
-  SSM_ENV_PARAMETER_PREFIX: ${{ vars.SSM_ENV_PARAMETER_PREFIX || '/parttimejob/production' }}
+  SSM_ENV_PARAMETER_PREFIX: ${{ vars.SSM_ENV_PARAMETER_PREFIX || '/parttimejob/partTime' }}
 
 jobs:
   test-java:
@@ -199,9 +199,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: build-and-push-ecr
     runs-on: ubuntu-latest
-    environment: production
+    environment: partTime
     env:
-      SSM_ENV_PARAMETER_PREFIX: ${{ vars.SSM_ENV_PARAMETER_PREFIX || '/parttimejob/production' }}
+      SSM_ENV_PARAMETER_PREFIX: ${{ vars.SSM_ENV_PARAMETER_PREFIX || '/parttimejob/partTime' }}
     permissions:
       contents: read
       id-token: write
